@@ -5,6 +5,7 @@ package ua.mk.energy.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ua.mk.energy.app.R
+import ua.mk.energy.app.core.AddressProfile
 import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.DayData
 import ua.mk.energy.app.core.QueueInfo
@@ -69,7 +71,7 @@ import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.transportLabel
 import ua.mk.energy.app.i18n.AppStrings
-import ua.mk.energy.app.ui.AppTab
+import ua.mk.energy.app.ui.AppSubScreen
 import ua.mk.energy.app.ui.DataState
 import ua.mk.energy.app.ui.EnergyViewModel
 import ua.mk.energy.app.ui.components.DateChipsRow
@@ -78,6 +80,7 @@ import ua.mk.energy.app.ui.components.EnergyCard
 import ua.mk.energy.app.ui.components.KyivChip
 import ua.mk.energy.app.ui.components.MsIcon
 import ua.mk.energy.app.ui.components.NoticeBanner
+import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.components.QueueBadge
 import ua.mk.energy.app.ui.components.QueueChipFlow
 import ua.mk.energy.app.ui.components.SectionHeader
@@ -96,6 +99,7 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     val s = LocalAppStrings.current
     val dataState by viewModel.dataState.collectAsStateWithLifecycle()
     val data = dataState.data ?: return
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val selectedQueueName by viewModel.selectedQueueName.collectAsStateWithLifecycle()
     val selectedQueueId by viewModel.selectedQueueId.collectAsStateWithLifecycle()
     val scheduleDate by viewModel.scheduleDate.collectAsStateWithLifecycle()
@@ -157,6 +161,10 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             days = chipDays,
             selectedDate = selectedDate,
             onSelectDate = { viewModel.selectScheduleDate(it) },
+            profiles = prefs.profiles,
+            activeProfileId = prefs.activeProfileId,
+            onSelectProfile = { viewModel.selectProfile(it) },
+            onManageProfiles = { viewModel.openSubScreen(AppSubScreen.PROFILES) },
             selectedQueueName = selectedQueue.name,
             onOpenQueuePicker = { showQueueSheet = true },
             mismatchNote = mismatchNote,
@@ -173,6 +181,17 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (prefs.profiles.size > 1) {
+                    item(key = "profiles-overview") {
+                        ProfileOverviewRow(
+                            profiles = prefs.profiles,
+                            activeProfileId = prefs.activeProfileId,
+                            data = data,
+                            now = coarseNow,
+                            onSelect = { viewModel.selectProfile(it) },
+                        )
+                    }
+                }
                 item(key = "hero") {
                     ScheduleHero(
                         data = data,
@@ -181,9 +200,6 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                         liveToday = liveToday,
                         selectedDay = selectedDay,
                     )
-                }
-                item(key = "freshness") {
-                    FreshnessRow(data = data, dataState = dataState)
                 }
 
                 if (selectedQueue.type != "sub") {
@@ -267,7 +283,7 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             },
             onOpenAddresses = {
                 showQueueSheet = false
-                viewModel.selectTab(AppTab.ADDRESS)
+                viewModel.openSubScreen(AppSubScreen.ADDRESS_SEARCH)
             },
             onDismiss = { showQueueSheet = false },
         )
@@ -292,6 +308,10 @@ private fun ScheduleControlBar(
     days: List<DayData>,
     selectedDate: String?,
     onSelectDate: (String) -> Unit,
+    profiles: List<AddressProfile>,
+    activeProfileId: String,
+    onSelectProfile: (String) -> Unit,
+    onManageProfiles: () -> Unit,
     selectedQueueName: String,
     onOpenQueuePicker: () -> Unit,
     mismatchNote: String?,
@@ -304,6 +324,64 @@ private fun ScheduleControlBar(
             Column(
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    profiles.forEach { profile ->
+                        val selected = profile.id == activeProfileId
+                        Surface(
+                            onClick = { onSelectProfile(profile.id) },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            ),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                ProfileColorDot(profile.colorIndex, size = 10.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = profile.name.ifBlank { s.raw(R.string.prof_default_name) } + " · " + profile.queueName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = onManageProfiles,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            MsIcon(R.drawable.ic_ms_tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = s.raw(R.string.more_profiles_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 DateChipsRow(
                     days = days,
                     selectedDate = selectedDate,
@@ -359,6 +437,150 @@ private fun ScheduleControlBar(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
         }
     }
+}
+
+@Composable
+private fun ProfileOverviewRow(
+    profiles: List<AddressProfile>,
+    activeProfileId: String,
+    data: AppData,
+    now: KyivTime.Now,
+    onSelect: (String) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = s.raw(R.string.more_profiles_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            profiles.forEach { profile ->
+                ProfileOverviewCard(
+                    profile = profile,
+                    active = profile.id == activeProfileId,
+                    data = data,
+                    now = now,
+                    onClick = { onSelect(profile.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileOverviewCard(
+    profile: AddressProfile,
+    active: Boolean,
+    data: AppData,
+    now: KyivTime.Now,
+    onClick: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val sub = remember(data.queues) { data.subQueues() }
+    val queue = sub.firstOrNull { it.id == profile.queueId }
+        ?: sub.firstOrNull { it.name == profile.queueName }
+    val todayDay = data.days.firstOrNull { it.date == now.date && it.hasSchedule }
+    val statuses = remember(todayDay, queue?.id) {
+        if (todayDay != null && queue != null) todayDay.statusesFor(queue.id) else null
+    }
+    val slotIndex = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.width(214.dp),
+        shape = MaterialTheme.shapes.large,
+        color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            if (active) 1.5.dp else 1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProfileColorDot(profile.colorIndex, size = 11.dp)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = profile.name.ifBlank { s.raw(R.string.prof_default_name) },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                if (queue != null) {
+                    QueueBadge(
+                        name = queue.name,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (queue == null) {
+                Text(
+                    text = s.queueLabel(profile.queueName) + " · " + s.queueTypeOther,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            } else if (statuses == null) {
+                Text(
+                    text = s.widgetNoScheduleToday,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            } else {
+                val code = statuses.getOrNull(slotIndex) ?: Statuses.ON
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusBadge(code = code, short = true, iconSize = 14.dp)
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = s.windowNow,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = overviewNextChangeText(s, statuses, data.timeSeries, slotIndex),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private fun overviewNextChangeText(
+    s: AppStrings,
+    statuses: List<String>,
+    timeSeries: List<TimeSlot>,
+    slotIndex: Int,
+): String {
+    val currentCategory = statusCategory(statuses.getOrElse(slotIndex) { Statuses.ON })
+    val nextIndex = ((slotIndex + 1) until Statuses.SLOT_COUNT).firstOrNull { index ->
+        statusCategory(statuses.getOrElse(index) { Statuses.ON }) != currentCategory
+    } ?: return s.widgetNoMoreChanges
+    val nextTime = timeSeries.getOrNull(nextIndex)?.start?.takeIf { it.isNotBlank() }
+        ?: KyivTime.formatMinutesOfDay(nextIndex * Statuses.SLOT_MINUTES)
+    val nextLabel = when (statusCategory(statuses.getOrNull(nextIndex) ?: Statuses.ON)) {
+        StatusCategory.ON -> s.heroNextOn
+        StatusCategory.PROBABLY -> s.heroNextProbably
+        StatusCategory.OFF -> s.heroNextOff
+    }
+    return s.widgetNext("$nextTime — $nextLabel")
 }
 
 /**

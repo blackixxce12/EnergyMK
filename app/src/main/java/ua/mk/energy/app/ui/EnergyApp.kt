@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,14 +69,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import ua.mk.energy.app.R
+import ua.mk.energy.app.core.AppData
+import ua.mk.energy.app.core.queueById
+import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.ui.components.ErrorBanner
 import ua.mk.energy.app.ui.components.MsIcon
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.screens.AddressScreen
+import ua.mk.energy.app.ui.screens.AnalyticsScreen
+import ua.mk.energy.app.ui.screens.BackgroundSettingsScreen
 import ua.mk.energy.app.ui.screens.CompareScreen
+import ua.mk.energy.app.ui.screens.DiagnosticsScreen
+import ua.mk.energy.app.ui.screens.ExportScreen
+import ua.mk.energy.app.ui.screens.HistoryScreen
 import ua.mk.energy.app.ui.screens.MoreScreen
+import ua.mk.energy.app.ui.screens.NotificationHistoryScreen
+import ua.mk.energy.app.ui.screens.NotificationSettingsScreen
+import ua.mk.energy.app.ui.screens.ProfilesScreen
 import ua.mk.energy.app.ui.screens.ScheduleScreen
+import ua.mk.energy.app.ui.util.KyivTime
+import ua.mk.energy.app.ui.util.rememberKyivNow
 
 private data class TabSpec(
     val tab: AppTab,
@@ -87,17 +102,44 @@ private data class TabSpec(
 private fun tabSpecs(s: AppStrings): List<TabSpec> = listOf(
     TabSpec(AppTab.SCHEDULE, s.tabSchedule, R.drawable.ic_ms_bolt, R.drawable.ic_ms_bolt_fill, s.tabSchedule),
     TabSpec(AppTab.COMPARE, s.tabCompare, R.drawable.ic_ms_compare_arrows, R.drawable.ic_ms_compare_arrows_fill, s.tabCompare),
-    TabSpec(AppTab.ADDRESS, s.tabAddress, R.drawable.ic_ms_location_on, R.drawable.ic_ms_location_on_fill, s.tabAddress),
+    TabSpec(
+        AppTab.ANALYTICS,
+        s.raw(R.string.tab_analytics),
+        R.drawable.ic_ms_analytics,
+        R.drawable.ic_ms_analytics_fill,
+        s.raw(R.string.tab_analytics),
+    ),
+    TabSpec(
+        AppTab.HISTORY,
+        s.raw(R.string.tab_history),
+        R.drawable.ic_ms_history,
+        R.drawable.ic_ms_history,
+        s.raw(R.string.tab_history),
+    ),
     TabSpec(AppTab.MORE, s.tabMore, R.drawable.ic_ms_more_horiz, R.drawable.ic_ms_more_horiz_fill, s.tabMore),
 )
+
+private fun subScreenTitle(screen: AppSubScreen, s: AppStrings): String = when (screen) {
+    AppSubScreen.PROFILES -> s.raw(R.string.sub_profiles)
+    AppSubScreen.ADDRESS_SEARCH -> s.raw(R.string.sub_address_search)
+    AppSubScreen.NOTIFICATION_SETTINGS -> s.raw(R.string.sub_notification_settings)
+    AppSubScreen.NOTIFICATION_HISTORY -> s.raw(R.string.sub_notification_history)
+    AppSubScreen.EXPORT_BACKUP -> s.raw(R.string.sub_export_backup)
+    AppSubScreen.DIAGNOSTICS -> s.raw(R.string.sub_diagnostics)
+    AppSubScreen.BACKGROUND_MODE -> s.raw(R.string.sub_background_mode)
+}
 
 @Composable
 fun EnergyApp(viewModel: EnergyViewModel) {
     val s = LocalAppStrings.current
     val dataState by viewModel.dataState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val subScreens by viewModel.subScreens.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val prefsLoaded by viewModel.prefsLoaded.collectAsStateWithLifecycle()
+    val selectedQueueId by viewModel.selectedQueueId.collectAsStateWithLifecycle()
+    val selectedQueueName by viewModel.selectedQueueName.collectAsStateWithLifecycle()
+    val coarseNow by rememberKyivNow(30_000L)
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Ask for the notification permission once, on first launch (Android 13+),
@@ -150,8 +192,8 @@ fun EnergyApp(viewModel: EnergyViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onAppResumed()
     }
-    BackHandler(enabled = selectedTab != AppTab.SCHEDULE) {
-        viewModel.selectTab(AppTab.SCHEDULE)
+    BackHandler(enabled = selectedTab != AppTab.SCHEDULE || subScreens.isNotEmpty()) {
+        viewModel.handleBack()
     }
 
     val data = dataState.data
@@ -213,7 +255,11 @@ fun EnergyApp(viewModel: EnergyViewModel) {
                     AppScaffold(
                         viewModel = viewModel,
                         selectedTab = selectedTab,
+                        subScreens = subScreens,
                         dataState = dataState,
+                        selectedQueueId = selectedQueueId,
+                        selectedQueueName = selectedQueueName,
+                        nowMs = coarseNow.epochMs,
                         snackbarHostState = snackbarHostState,
                         showBottomBar = false,
                     )
@@ -223,7 +269,11 @@ fun EnergyApp(viewModel: EnergyViewModel) {
             AppScaffold(
                 viewModel = viewModel,
                 selectedTab = selectedTab,
+                subScreens = subScreens,
                 dataState = dataState,
+                selectedQueueId = selectedQueueId,
+                selectedQueueName = selectedQueueName,
+                nowMs = coarseNow.epochMs,
                 snackbarHostState = snackbarHostState,
                 showBottomBar = true,
             )
@@ -235,14 +285,24 @@ fun EnergyApp(viewModel: EnergyViewModel) {
 private fun AppScaffold(
     viewModel: EnergyViewModel,
     selectedTab: AppTab,
+    subScreens: List<AppSubScreen>,
     dataState: DataState,
+    selectedQueueId: Long,
+    selectedQueueName: String,
+    nowMs: Long,
     snackbarHostState: SnackbarHostState,
     showBottomBar: Boolean,
 ) {
     val s = LocalAppStrings.current
     val tabs = remember(s) { tabSpecs(s) }
-    val title = tabs.firstOrNull { it.tab == selectedTab }?.title ?: "Energy MK"
-    val showRefresh = selectedTab == AppTab.SCHEDULE || selectedTab == AppTab.COMPARE
+    val currentSub = subScreens.lastOrNull()
+    val title = if (currentSub != null) {
+        subScreenTitle(currentSub, s)
+    } else {
+        tabs.firstOrNull { it.tab == selectedTab }?.title ?: "Energy MK"
+    }
+    val showRefresh = currentSub == null &&
+        (selectedTab == AppTab.SCHEDULE || selectedTab == AppTab.COMPARE || selectedTab == AppTab.HISTORY)
     // Preserves scroll position and rememberSaveable state of each tab when
     // Crossfade removes it from composition.
     val tabStateHolder = rememberSaveableStateHolder()
@@ -254,15 +314,28 @@ private fun AppScaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (currentSub != null) {
+                        IconButton(onClick = { viewModel.closeSubScreen() }) {
+                            MsIcon(
+                                R.drawable.ic_ms_arrow_back,
+                                contentDescription = s.raw(R.string.action_back),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        MsIcon(
-                            R.drawable.ic_ms_bolt_fill,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        if (currentSub == null) {
+                            MsIcon(
+                                R.drawable.ic_ms_bolt_fill,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 },
@@ -290,7 +363,7 @@ private fun AppScaffold(
             if (showBottomBar) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     tabs.forEach { spec ->
-                        val selected = spec.tab == selectedTab
+                        val selected = spec.tab == selectedTab && currentSub == null
                         NavigationBarItem(
                             selected = selected,
                             onClick = { viewModel.selectTab(spec.tab) },
@@ -315,6 +388,17 @@ private fun AppScaffold(
             .consumeWindowInsets(innerPadding)
             .then(if (showBottomBar) Modifier else Modifier.navigationBarsPadding())
         Column(modifier = contentModifier) {
+            val data = dataState.data
+            if (currentSub == null && data != null) {
+                FreshnessStrip(
+                    data = data,
+                    dataState = dataState,
+                    selectedQueueId = selectedQueueId,
+                    selectedQueueName = selectedQueueName,
+                    nowMs = nowMs,
+                    onClick = { viewModel.openSubScreen(AppSubScreen.DIAGNOSTICS) },
+                )
+            }
             val error = dataState.error
             if (error != null) {
                 ErrorBanner(
@@ -325,23 +409,139 @@ private fun AppScaffold(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 )
             }
-            Crossfade(
-                targetState = selectedTab,
-                animationSpec = tween(durationMillis = 220),
-                label = "tab-content",
-                modifier = Modifier.weight(1f),
-            ) { tab ->
-                tabStateHolder.SaveableStateProvider(tab.name) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        when (tab) {
-                            AppTab.SCHEDULE -> ScheduleScreen(viewModel)
-                            AppTab.COMPARE -> CompareScreen(viewModel)
-                            AppTab.ADDRESS -> AddressScreen(viewModel)
-                            AppTab.MORE -> MoreScreen(viewModel)
+            Box(modifier = Modifier.weight(1f)) {
+                if (currentSub != null) {
+                    tabStateHolder.SaveableStateProvider("sub-${currentSub.name}") {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            when (currentSub) {
+                                AppSubScreen.PROFILES -> ProfilesScreen(viewModel)
+                                AppSubScreen.ADDRESS_SEARCH -> AddressScreen(viewModel)
+                                AppSubScreen.NOTIFICATION_SETTINGS -> NotificationSettingsScreen(viewModel)
+                                AppSubScreen.NOTIFICATION_HISTORY -> NotificationHistoryScreen(viewModel)
+                                AppSubScreen.EXPORT_BACKUP -> ExportScreen(viewModel)
+                                AppSubScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
+                                AppSubScreen.BACKGROUND_MODE -> BackgroundSettingsScreen(viewModel)
+                            }
+                        }
+                    }
+                } else {
+                    Crossfade(
+                        targetState = selectedTab,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "tab-content",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { tab ->
+                        tabStateHolder.SaveableStateProvider(tab.name) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                when (tab) {
+                                    AppTab.SCHEDULE -> ScheduleScreen(viewModel)
+                                    AppTab.COMPARE -> CompareScreen(viewModel)
+                                    AppTab.ANALYTICS -> AnalyticsScreen(viewModel)
+                                    AppTab.HISTORY -> HistoryScreen(viewModel)
+                                    AppTab.MORE -> MoreScreen(viewModel)
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FreshnessStrip(
+    data: AppData,
+    dataState: DataState,
+    selectedQueueId: Long,
+    selectedQueueName: String,
+    nowMs: Long,
+    onClick: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val fetchedMs = KyivTime.parseIsoMillis(data.fetchedAt)
+    val ageMs = if (fetchedMs != null) (nowMs - fetchedMs).coerceAtLeast(0L) else Long.MAX_VALUE
+    val relative = when {
+        fetchedMs == null -> s.noDataDash
+        ageMs < 60_000L -> s.raw(R.string.fresh_relative_now)
+        ageMs < 3_600_000L -> s.raw(R.string.fresh_relative_minutes, (ageMs / 60_000L).toInt().coerceAtLeast(1))
+        ageMs < 86_400_000L -> s.raw(R.string.fresh_relative_hours, (ageMs / 3_600_000L).toInt().coerceAtLeast(1))
+        else -> s.raw(R.string.fresh_relative_days, (ageMs / 86_400_000L).toInt().coerceAtLeast(1))
+    }
+    val updated = s.raw(R.string.fresh_updated_relative, relative)
+    val channelKey = if (dataState.fromCache || dataState.transport == "cache") {
+        "cache"
+    } else {
+        dataState.transport.ifBlank { data.transport }
+    }
+    val channel = when (channelKey) {
+        "direct" -> s.raw(R.string.fresh_channel_direct)
+        "relay" -> s.raw(R.string.fresh_channel_relay)
+        "cache" -> s.raw(R.string.fresh_channel_cache)
+        else -> s.raw(R.string.fresh_channel_none)
+    }
+    val queue = (if (selectedQueueId > 0L) data.queueById(selectedQueueId) else null)
+        ?: data.subQueues().firstOrNull { it.name == selectedQueueName }
+        ?: data.subQueues().firstOrNull { it.name == "6.2" }
+        ?: data.subQueues().firstOrNull()
+    val today = KyivTime.today(nowMs).toString()
+    val published = queue != null && data.days.any { it.date == today && it.hasSchedule }
+    val publication = s.raw(if (published) R.string.fresh_published else R.string.fresh_not_published)
+    val offline = dataState.error != null
+    val stale = !offline && ageMs > 30 * 60 * 1000L
+    val line = buildString {
+        append(updated)
+        append(" · ")
+        append(channel)
+        append(" · ")
+        append(publication)
+        if (offline) {
+            append(" · ")
+            append(s.raw(R.string.fresh_offline))
+        } else if (stale) {
+            append(" · ")
+            append(s.raw(R.string.fresh_stale))
+        }
+    }
+    val active = offline || stale
+    val container = if (offline) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val content = if (offline) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = container,
+        contentColor = content,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MsIcon(
+                if (offline) R.drawable.ic_ms_cloud_off else R.drawable.ic_ms_cloud_done,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = when {
+                    offline -> MaterialTheme.colorScheme.onErrorContainer
+                    active -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.primary
+                },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = line,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(4.dp))
+            MsIcon(
+                R.drawable.ic_ms_chevron_right,
+                contentDescription = s.raw(R.string.fresh_a11y_open_diagnostics),
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

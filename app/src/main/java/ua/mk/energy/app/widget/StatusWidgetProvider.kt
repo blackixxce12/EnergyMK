@@ -26,6 +26,28 @@ class StatusWidgetProvider : AppWidgetProvider() {
         runAsyncUpdate(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        for (id in appWidgetIds) {
+            try {
+                WidgetConfigStore.remove(context, id)
+            } catch (_: Throwable) {
+                // Config cleanup is best effort.
+            }
+            WidgetSnapshots.remove(id)
+        }
+        super.onDeleted(context, appWidgetIds)
+    }
+
+    override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
+        try {
+            WidgetConfigStore.restore(context, oldWidgetIds, newWidgetIds)
+        } catch (_: Throwable) {
+            // Config migration is best effort.
+        }
+        super.onRestored(context, oldWidgetIds, newWidgetIds)
+        runAsyncUpdate(context)
+    }
+
     private fun runAsyncUpdate(context: Context) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext ?: context

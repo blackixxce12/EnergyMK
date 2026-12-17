@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Export / calendar / backup screen strings (prefix: exp_). Keep in sync with values-ru. -->
+<resources>
+    <string name="exp_title">Експорт, календар і резервні копії</string>
+    <string name="exp_intro_text">Усі файли створюються локально на пристрої, а зберігаються через системний вибір файлів — дозволи на сховище не потрібні.</string>
+
+    <string name="exp_calendar_title">Календар відключень</string>
+    <string name="exp_calendar_desc">Події: початок відключення, планове відновлення, зміна графіка. Повторна синхронізація оновлює події, а не дублює їх. Використовується доступний для запису календар пристрою.</string>
+    <string name="exp_calendar_sync">Синхронізувати з календарем</string>
+    <string name="exp_calendar_export_ics">Експортувати .ics</string>
+    <string name="exp_calendar_permission_denied">Без дозволу на календар синхронізація неможлива</string>
+    <string name="exp_calendar_syncing">Синхронізація…</string>
+    <string name="exp_calendar_error_permission">Немає дозволу на доступ до календаря. Дозвольте його в налаштуваннях застосунку.</string>
+    <string name="exp_calendar_error_no_calendar">На пристрої не знайдено календаря, доступного для запису.</string>
+    <string name="exp_calendar_error_failed">Не вдалося синхронізувати події з календарем. Спробуйте ще раз.</string>
+    <!-- %1$d events count, %2$s calendar name, %3$s date and time (dd.MM, HH:mm) -->
+    <string name="exp_calendar_synced">Синхронізовано: %1$d подій · «%2$s» · %3$s</string>
+    <string name="exp_calendar_not_synced">Ще не синхронізовано</string>
+    <string name="exp_calendar_hint">Файл .ics — це знімок графіка: кожна подія має стабільний UID і мітку SEQUENCE, тож застосунки, які їх враховують, можуть оновлювати наявні події під час повторного імпорту. Перенесені чи видалені інтервали без дублікатів гарантовано оновлює лише синхронізація «Синхронізувати з календарем» у застосунку, яка звіряє події в календарі пристрою.</string>
+
+    <string name="exp_data_title">Експорт даних</string>
+    <string name="exp_data_desc">CSV — графік і статистика активної адреси (48 слотів на день, придатний для таблиць). JSON — повний знімок: профілі, статистика й історія.</string>
+    <string name="exp_csv_button">Експортувати CSV</string>
+    <string name="exp_json_button">Експортувати JSON</string>
+
+    <string name="exp_backup_title">Резервна копія налаштувань</string>
+    <string name="exp_backup_desc">Зберігає адреси, кольори, правила сповіщень, тему, мову, режим фону, черги порівняння та нещодавні адреси. Не містить кешу графіка та службових даних дедуплікації.</string>
+    <string name="exp_backup_create">Створити резервну копію</string>
+    <string name="exp_backup_restore">Відновити з копії</string>
+
+    <string name="exp_restore_title">Відновити налаштування з копії?</string>
+    <string name="exp_restore_profiles_label">Профілі</string>
+    <string name="exp_restore_active_label">Активний профіль</string>
+    <string name="exp_restore_created_label">Створено</string>
+    <string name="exp_restore_version_label">Версія застосунку</string>
+    <string name="exp_restore_schema_label">Схема</string>
+    <string name="exp_restore_warning">Поточні адреси й налаштування буде замінено даними з копії.</string>
+    <string name="exp_restore_confirm">Відновити</string>
+
+    <string name="exp_footer">Файли зберігаються через системний вибір файлів. Для синхронізації з календарем потрібен дозвіл на календар. Файл .ics можна імпортувати в Google Календар та інші застосунки.</string>
+</resources>

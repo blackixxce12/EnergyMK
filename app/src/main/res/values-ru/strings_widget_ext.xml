@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Configurable home-screen widgets: 1.1.0 configuration screen and extensions. -->
+    <string name="widget_cfg_title">Настройки виджета</string>
+    <string name="widget_cfg_subtitle">Выберите адрес, цветовую схему и размер виджета. Изменить эти настройки можно и позже — долгим нажатием на виджет.</string>
+    <string name="widget_cfg_close">Закрыть</string>
+    <string name="widget_cfg_loading">Загрузка…</string>
+    <string name="widget_cfg_default_profile_name">Мой дом</string>
+
+    <string name="widget_cfg_section_address">Адрес или очередь</string>
+    <string name="widget_cfg_section_address_hint">Что показывать в виджете</string>
+    <string name="widget_cfg_follow_active">Как в приложении (активный адрес)</string>
+    <string name="widget_cfg_follow_active_subtitle">Сейчас активен: %1$s</string>
+    <string name="widget_cfg_queue_option">Очередь %1$s</string>
+
+    <string name="widget_cfg_section_color">Цветовая схема</string>
+    <string name="widget_cfg_section_color_hint">Оформление карточки виджета</string>
+    <string name="widget_cfg_color_navy">Тёмная</string>
+    <string name="widget_cfg_color_navy_desc">Тёмно-синяя карточка, как в приложении</string>
+    <string name="widget_cfg_color_light">Светлая</string>
+    <string name="widget_cfg_color_light_desc">Светлый фон и тёмный текст</string>
+    <string name="widget_cfg_color_accent">Цвета адреса</string>
+    <string name="widget_cfg_color_accent_desc">Тёмная карточка с акцентом цвета адреса</string>
+
+    <string name="widget_cfg_section_size">Размер</string>
+    <string name="widget_cfg_section_size_hint">Сколько деталей показывать</string>
+    <string name="widget_cfg_size_regular">Обычный</string>
+    <string name="widget_cfg_size_regular_desc">Все элементы виджета</string>
+    <string name="widget_cfg_size_compact">Компактный</string>
+    <string name="widget_cfg_size_compact_desc">Только главное, без второстепенных деталей</string>
+    <string name="widget_cfg_size_helper">Компактный размер скрывает второстепенные детали: в статусе — строку следующего изменения и время обновления, в графике — итоги и легенду.</string>
+
+    <string name="widget_cfg_save">Сохранить</string>
+</resources>

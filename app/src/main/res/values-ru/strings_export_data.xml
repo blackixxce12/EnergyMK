@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Export / backup / calendar sync strings (prefix: expdata_). Keep in sync with values. -->
+<resources>
+    <string name="expdata_calendar_name">Energy MK — График отключений</string>
+    <string name="expdata_default_profile">Мой дом</string>
+
+    <string name="expdata_event_outage">Отключение</string>
+    <string name="expdata_event_restore">Плановое восстановление</string>
+    <string name="expdata_event_change">Изменение графика</string>
+
+    <!-- %1$s window start, %2$s window end, %3$s queue name, %4$s profile name -->
+    <string name="expdata_desc_outage">Плановое отключение: %1$s–%2$s\nОчередь: %3$s\nПрофиль: %4$s\nИсточник: off.energy.mk.ua</string>
+    <string name="expdata_desc_restore">Плановое восстановление: %1$s–%2$s\nОчередь: %3$s\nПрофиль: %4$s\nИсточник: off.energy.mk.ua</string>
+    <!-- %1$s ISO date (yyyy-MM-dd) -->
+    <string name="expdata_desc_change_header">График на %1$s изменён</string>
+
+    <!-- %1$s slot ranges, e.g. "02:00–03:30, 05:00–05:30" -->
+    <string name="expdata_diff_added_outage">Добавлено отключение: %1$s</string>
+    <string name="expdata_diff_removed_outage">Отменено отключение: %1$s</string>
+    <string name="expdata_diff_added_uncertainty">Добавлена неопределённость: %1$s</string>
+    <string name="expdata_diff_removed_uncertainty">Убрана неопределённость: %1$s</string>
+    <string name="expdata_diff_uncertainty_to_outage">Неопределённость → отключение: %1$s</string>
+    <string name="expdata_diff_outage_to_uncertainty">Отключение → неопределённость: %1$s</string>
+    <string name="expdata_diff_detail_changed">Уточнён статус: %1$s</string>
+    <!-- %1$d number of hidden change lines -->
+    <string name="expdata_diff_more">Ещё изменений: %1$d</string>
+
+    <string name="expdata_probable_suffix"> (возможно)</string>
+</resources>

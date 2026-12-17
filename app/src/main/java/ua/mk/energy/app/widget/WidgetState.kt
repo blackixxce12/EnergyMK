@@ -5,9 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import ua.mk.energy.app.EnergyApplication
+import ua.mk.energy.app.R
+import ua.mk.energy.app.core.AddressProfile
 import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.DayData
 import ua.mk.energy.app.core.Envelope
+import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
@@ -25,7 +28,8 @@ internal enum class WidgetUiState { ACTIVE, NO_SCHEDULE_TODAY, NON_SUB, NO_DATA 
 
 /**
  * Everything both widget providers need in order to render, resolved once per
- * update from preferences, the cached envelope and the current Kyiv time.
+ * update from preferences, the cached envelope, the widget configuration and the
+ * current Kyiv time.
  */
 internal data class WidgetState(
     val s: AppStrings,
@@ -41,6 +45,16 @@ internal data class WidgetState(
     val statuses: List<String>?,
     /** Localized "last updated" footer text, or null when there is no cached data. */
     val updatedLabel: String?,
+    /** Localized display name of the resolved address profile. */
+    val profileName: String = "",
+    /** Id of the resolved address profile (pinned profile or active fallback). */
+    val resolvedProfileId: String = "",
+    /** Compact "profile · queue" label for the header pill (capped for small screens). */
+    val headerLabel: String = "",
+    val config: WidgetConfig = WidgetConfig(),
+    /** Profile palette color used by the "accent" colour scheme. */
+    val accentArgb: Int = ProfilePalette.colorArgb(0),
+    val isLight: Boolean = false,
 )
 
 /** Immutable snapshot of the 48-slot grid consumed by [ScheduleWidgetService]. */
@@ -50,18 +64,53 @@ internal data class ScheduleGridSnapshot(
     val nowSlotIndex: Int,
     /** 48 localized accessibility descriptions, one per cell. */
     val descriptions: List<String>,
+    /** True when the owning widget uses the light colour scheme. */
+    val light: Boolean = false,
 ) {
     companion object {
         val EMPTY = ScheduleGridSnapshot(emptyList(), -1, emptyList())
+
+        fun empty(light: Boolean): ScheduleGridSnapshot =
+            ScheduleGridSnapshot(emptyList(), -1, emptyList(), light)
     }
 }
 
 /**
  * Process-wide hand-off between [WidgetUpdater] and the schedule grid factory.
- * The updater stores a fresh snapshot before notifying the grid, so the factory
- * does not have to read preferences and the cache a second time.
+ * The updater stores a fresh snapshot per widget id before notifying the grid,
+ * so the factory does not have to read preferences and the cache a second time.
  */
 internal object WidgetSnapshots {
+    @Volatile
+    var grids: Map<Int, ScheduleGridSnapshot> = emptyMap()
+        private set
+
+    fun put(appWidgetId: Int, snapshot: ScheduleGridSnapshot) {
+        synchronized(this) {
+            grids = grids + (appWidgetId to snapshot)
+        }
+    }
+
+    fun get(appWidgetId: Int): ScheduleGridSnapshot? = grids[appWidgetId]
+
+    fun remove(appWidgetId: Int) {
+        synchronized(this) {
+            if (grids.containsKey(appWidgetId)) grids = grids - appWidgetId
+        }
+    }
+
+    fun retain(appWidgetIds: Set<Int>) {
+        synchronized(this) {
+            if (grids.keys.any { it !in appWidgetIds }) {
+                grids = grids.filterKeys { it in appWidgetIds }
+            }
+        }
+    }
+
+    /**
+     * Legacy single-snapshot slot. Kept for backward compatibility with older
+     * call sites; the widget pipeline uses the per-widget [grids] map instead.
+     */
     @Volatile
     var grid: ScheduleGridSnapshot? = null
 }
@@ -83,63 +132,118 @@ internal fun resolveSelectedSubQueue(prefs: UserPrefs, data: AppData): QueueInfo
     return sub.firstOrNull()
 }
 
-/** Builds the complete render state for one widget update. */
+/**
+ * Resolves the sub-queue of an address profile: stored queue id first, then
+ * queue name, then the default "6.2", then the first sub-queue. Returns null
+ * only when the data has no sub-queues at all.
+ */
+internal fun resolveProfileSubQueue(profile: AddressProfile, data: AppData): QueueInfo? {
+    val sub = data.subQueues()
+    if (sub.isEmpty()) return null
+    if (profile.queueId > 0L) {
+        sub.firstOrNull { it.id == profile.queueId }?.let { return it }
+    }
+    sub.firstOrNull { it.name == profile.queueName }?.let { return it }
+    sub.firstOrNull { it.name == UserPrefs.DEFAULT_QUEUE }?.let { return it }
+    return sub.firstOrNull()
+}
+
+private const val MAX_PROFILE_LABEL_CHARS = 20
+private const val MAX_QUEUE_LABEL_CHARS = 14
+
+private fun capLabel(raw: String, maxChars: Int): String {
+    val text = raw.trim()
+    if (text.length <= maxChars) return text
+    if (maxChars <= 1) return "…"
+    return text.take(maxChars - 1).trimEnd() + "…"
+}
+
+/** Capped "profile · queue" header label, e.g. "Дім · 6.2". */
+internal fun widgetHeaderLabel(profileName: String, queueName: String): String {
+    val name = capLabel(profileName, MAX_PROFILE_LABEL_CHARS)
+    val queue = capLabel(queueName, MAX_QUEUE_LABEL_CHARS)
+    return when {
+        name.isEmpty() -> queue
+        queue.isEmpty() -> name
+        else -> "$name · $queue"
+    }
+}
+
+/**
+ * Builds the complete render state for one widget update.
+ *
+ * The target profile is the pinned [WidgetConfig.targetProfileId] when it still
+ * exists, otherwise the currently active address profile. Widgets following the
+ * active profile therefore update automatically when the user switches address.
+ */
 internal fun resolveWidgetState(
     context: Context,
     prefs: UserPrefs,
     envelope: Envelope?,
     nowMs: Long = System.currentTimeMillis(),
+    config: WidgetConfig = WidgetConfig(),
 ): WidgetState {
     val s = AppStrings.forLanguage(context, prefs.language)
     val now = KyivTime.now(nowMs)
-    val fallbackName = prefs.selectedQueue.ifBlank { UserPrefs.DEFAULT_QUEUE }
+    val safeConfig = config.sanitized()
+    val profile = safeConfig.targetProfileId?.let { prefs.profileById(it) } ?: prefs.activeProfile()
+    val profileName = profile.name.trim().ifBlank {
+        s.raw(R.string.widget_cfg_default_profile_name)
+    }
+    val accentArgb = ProfilePalette.colorArgb(profile.colorIndex)
+    val isLight = safeConfig.isLight
+    val fallbackQueueName = profile.queueName.trim().ifBlank {
+        prefs.selectedQueue.ifBlank { UserPrefs.DEFAULT_QUEUE }
+    }
     val data = if (envelope?.ok == true) envelope.data else null
 
-    if (data == null) {
-        return WidgetState(
-            s = s,
-            data = null,
-            queue = null,
-            ui = WidgetUiState.NO_DATA,
-            queueName = fallbackName,
-            nowMs = nowMs,
-            now = now,
-            day = null,
-            statuses = null,
-            updatedLabel = null,
-        )
-    }
-
-    val updatedLabel = s.widgetUpdatedAt(KyivTime.formatTimeShort(data.fetchedAt))
-    if (data.queues.isEmpty()) {
+    if (data == null || data.queues.isEmpty()) {
         return WidgetState(
             s = s,
             data = data,
             queue = null,
             ui = WidgetUiState.NO_DATA,
-            queueName = fallbackName,
+            queueName = fallbackQueueName,
             nowMs = nowMs,
             now = now,
             day = null,
             statuses = null,
             updatedLabel = null,
+            profileName = profileName,
+            resolvedProfileId = profile.id,
+            headerLabel = widgetHeaderLabel(profileName, fallbackQueueName),
+            config = safeConfig,
+            accentArgb = accentArgb,
+            isLight = isLight,
         )
     }
 
-    val queue = resolveSelectedSubQueue(prefs, data)
+    val updatedLabel = s.widgetUpdatedAt(KyivTime.formatTimeShort(data.fetchedAt))
+
+    val queue = resolveProfileSubQueue(profile, data)
     if (queue == null) {
-        val storedName = data.queues.firstOrNull { it.id == prefs.selectedQueueId }?.name
+        val storedName = data.queues.firstOrNull { it.id == profile.queueId }?.name
+            ?.takeIf { it.isNotBlank() }
+            ?: data.queues.firstOrNull { it.name == profile.queueName }?.name
+                ?.takeIf { it.isNotBlank() }
+        val queueLabel = storedName ?: fallbackQueueName
         return WidgetState(
             s = s,
             data = data,
             queue = null,
             ui = WidgetUiState.NON_SUB,
-            queueName = storedName?.takeIf { it.isNotBlank() } ?: fallbackName,
+            queueName = queueLabel,
             nowMs = nowMs,
             now = now,
             day = null,
             statuses = null,
             updatedLabel = updatedLabel,
+            profileName = profileName,
+            resolvedProfileId = profile.id,
+            headerLabel = widgetHeaderLabel(profileName, queueLabel),
+            config = safeConfig,
+            accentArgb = accentArgb,
+            isLight = isLight,
         )
     }
 
@@ -156,15 +260,27 @@ internal fun resolveWidgetState(
         day = day,
         statuses = statuses,
         updatedLabel = updatedLabel,
+        profileName = profileName,
+        resolvedProfileId = profile.id,
+        headerLabel = widgetHeaderLabel(profileName, queue.name),
+        config = safeConfig,
+        accentArgb = accentArgb,
+        isLight = isLight,
     )
 }
 
+/** Preferences + cached envelope read together so multi-widget updates read disk once. */
+internal data class WidgetInputs(
+    val prefs: UserPrefs,
+    val envelope: Envelope?,
+)
+
 /**
- * Reads preferences and the cached envelope and resolves the widget state.
- * Blocking disk/cache work hops to [Dispatchers.IO]; preferences failures fall
- * back to defaults so a widget update can never fail because of DataStore.
+ * Reads preferences and the cached envelope. Blocking disk/cache work hops to
+ * [Dispatchers.IO]; preferences failures fall back to defaults so a widget
+ * update can never fail because of DataStore.
  */
-internal suspend fun loadWidgetState(app: EnergyApplication): WidgetState {
+internal suspend fun loadWidgetInputs(app: EnergyApplication): WidgetInputs {
     val prefs = try {
         app.preferences.flow.first()
     } catch (t: Throwable) {
@@ -175,19 +291,34 @@ internal suspend fun loadWidgetState(app: EnergyApplication): WidgetState {
     } catch (t: Throwable) {
         null
     }
-    return resolveWidgetState(app, prefs, envelope)
+    return WidgetInputs(prefs, envelope)
+}
+
+/**
+ * Reads preferences and the cached envelope and resolves the widget state for
+ * [config]. Kept suspend-friendly for background workers and tests.
+ */
+internal suspend fun loadWidgetState(
+    app: EnergyApplication,
+    config: WidgetConfig = WidgetConfig(),
+): WidgetState {
+    val inputs = loadWidgetInputs(app)
+    return resolveWidgetState(app, inputs.prefs, inputs.envelope, config = config)
 }
 
 /** Resolves the state and [buildGridSnapshot] together for standalone callers. */
-internal suspend fun loadGridSnapshot(app: EnergyApplication): ScheduleGridSnapshot =
-    buildGridSnapshot(loadWidgetState(app))
+internal suspend fun loadGridSnapshot(
+    app: EnergyApplication,
+    config: WidgetConfig = WidgetConfig(),
+): ScheduleGridSnapshot = buildGridSnapshot(loadWidgetState(app, config))
 
 /** Builds the grid snapshot for [ScheduleWidgetService]; empty unless the day is active. */
 internal fun buildGridSnapshot(state: WidgetState): ScheduleGridSnapshot {
+    val light = state.isLight
     val statuses = state.statuses
     val data = state.data
     if (state.ui != WidgetUiState.ACTIVE || statuses == null || data == null) {
-        return ScheduleGridSnapshot.EMPTY
+        return ScheduleGridSnapshot.empty(light)
     }
     val s = state.s
     val nowSlot = state.now.slotIndex
@@ -206,6 +337,7 @@ internal fun buildGridSnapshot(state: WidgetState): ScheduleGridSnapshot {
         statuses = normalized,
         nowSlotIndex = nowSlot,
         descriptions = descriptions,
+        light = light,
     )
 }
 

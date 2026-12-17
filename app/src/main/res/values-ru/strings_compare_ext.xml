@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmp_comfort_title">Удобство графика</string>
+    <string name="cmp_comfort_subtitle">Не только сумма часов: непрерывность, количество окон, утро и вечер</string>
+    <string name="cmp_comfort_score">%1$d / 100</string>
+    <string name="cmp_comfort_longest_on">Самое длинное окно со светом: %1$s</string>
+    <string name="cmp_comfort_longest_off">Самое длинное отключение: %1$s</string>
+    <string name="cmp_comfort_on_windows">Окон со светом: %1$d</string>
+    <string name="cmp_comfort_off_windows">Перерывов без света: %1$d</string>
+    <string name="cmp_comfort_short_windows">Коротких окон (до 1 ч): %1$d</string>
+    <string name="cmp_comfort_transitions">Переключений статуса: %1$d</string>
+    <string name="cmp_comfort_morning">Утро 06–12: %1$s</string>
+    <string name="cmp_comfort_evening">Вечер 17–22: %1$s</string>
+    <string name="cmp_comfort_formula" formatted="false">Индекс удобства 0–100 учитывает: 35% — гарантированное время со светом, 25% — самое длинное непрерывное окно (до 6 ч), 15% — меньшее количество отдельных окон со светом, по 10% — доступность света утром (06–12) и вечером (17–22), 5% — отсутствие коротких окон до 1 часа. Расчёт по опубликованному графику на выбранную дату.</string>
+    <string name="cmp_comfort_note">Одинаковое суммарное количество часов может быть удобнее или неудобнее в зависимости от непрерывности света.</string>
+</resources>

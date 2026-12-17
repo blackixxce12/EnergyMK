@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 1.1.0 Analytics screen strings (prefix: an_). Keep keys in sync with values-ru/strings_analytics_ext.xml. -->
+    <string name="an_tab_stats">Статистика</string>
+    <string name="an_tab_analyzer">Аналізатор</string>
+    <string name="an_source_note">За опублікованим графіком · Київ</string>
+
+    <!-- Statistics -->
+    <string name="an_stats_empty_title">Ще немає опублікованих графіків</string>
+    <string name="an_stats_empty_text">Статистика з’явиться, щойно оператор опублікує графік хоча б на один день. Оновіть дані пізніше.</string>
+    <string name="an_stats_header_title">Статистика за доступними днями</string>
+    <string name="an_stats_header_subtitle">%1$s · %2$d дн. · %3$s у вибірці</string>
+    <string name="an_metric_guaranteed">Гарантоване світло</string>
+    <string name="an_metric_outage">Відключення</string>
+    <string name="an_metric_uncertain">Невизначеність</string>
+    <string name="an_metric_longest">Найдовший безперервний період зі світлом</string>
+    <string name="an_longest_cross">з %1$s %2$s до %3$s %4$s</string>
+    <string name="an_dynamics_title">Динаміка відключень за днями</string>
+    <string name="an_dynamics_subtitle">Підтверджені відключення за днями відносно дня з найбільшою тривалістю</string>
+    <string name="an_dynamics_windows">%1$d вікон</string>
+    <string name="an_dynamics_light">світло %1$s · можливо %2$s</string>
+    <string name="an_dynamics_note">Стрибки можливі через різні опубліковані графіки</string>
+    <string name="an_disclaimer_title">Це не дані лічильника</string>
+    <string name="an_disclaimer_text">Розрахунок побудовано на опублікованому графіку відключень, а не на фактичних показаннях лічильника. Реальні відключення можуть відрізнятися. Це ілюстративна аналітика, а не офіційна статистика оператора.</string>
+
+    <!-- Smart schedule analyzer -->
+    <string name="an_day_picker_label">День для аналізу</string>
+    <string name="an_analyzer_empty_title">Немає опублікованих днів</string>
+    <string name="an_analyzer_empty_text">Аналізатор стане доступним, коли оператор опублікує графік хоча б на один день. Оновіть дані пізніше.</string>
+    <string name="an_hero_title">Головне на %1$s</string>
+    <string name="an_insight_longest_title">Найдовше безперервне світло</string>
+    <string name="an_insight_longest_expl">Гарантоване світло без відключень у межах дня</string>
+    <string name="an_insight_no_light_value">Немає гарантованого світла</string>
+    <string name="an_insight_no_light_expl">Усі години дня припадають на відключення або невизначеність</string>
+    <string name="an_insight_bestday_title">Найкращий із доступних днів</string>
+    <string name="an_insight_bestday_expl">%1$s гарантованого світла</string>
+    <string name="an_insight_bestday_tie_expl">Один із найкращих днів · %1$s гарантованого світла</string>
+    <string name="an_insight_laundry_title">Найкращий час для прання</string>
+    <string name="an_laundry_in_window">у безперервному вікні %1$s (%2$s)</string>
+    <string name="an_laundry_no_window">Немає безперервного вікна на %1$s</string>
+    <string name="an_laundry_no_window_expl">Оберіть коротший цикл або перегляньте інший день</string>
+    <string name="an_windows_title">Коли можна розраховувати на безперервне світло</string>
+    <string name="an_windows_subtitle">Гарантовані вікна зі світлом за графіком на %1$s</string>
+    <string name="an_windows_none">Немає гарантованих вікон зі світлом</string>
+    <string name="an_windows_none_expl">На цей день у графіку немає підтверджених годин зі світлом</string>
+    <string name="an_longest_badge">Найдовше</string>
+    <string name="an_morning_chip">Ранок 06–12 · %1$s</string>
+    <string name="an_evening_chip">Вечір 17–22 · %1$s</string>
+    <string name="an_comfort_title">Зручність черг</string>
+    <string name="an_comfort_subtitle">Оцінка 0–100 для обраних черг на %1$s</string>
+    <string name="an_comfort_need_two">Для порівняння зручності потрібно від 2 до 4 черг із графіком на вибраний день. Виберіть черги в розділі «Порівняння».</string>
+    <string name="an_open_compare">Відкрити порівняння</string>
+    <string name="an_change_compare">Змінити черги для порівняння</string>
+    <string name="an_rank_a11y">Місце %1$d</string>
+    <string name="an_comfort_longest_window">Найдовше вікно %1$s</string>
+    <string name="an_comfort_on_windows">Вікон зі світлом %1$d</string>
+    <string name="an_comfort_short_windows">Коротких вікон (≤1 год) %1$d</string>
+    <string name="an_comfort_transitions">Перемикань %1$d</string>
+    <string name="an_comfort_morning">Ранок 06–12 %1$s</string>
+    <string name="an_comfort_evening">Вечір 17–22 %1$s</string>
+    <string name="an_comfort_no_light">Без світла %1$s</string>
+    <string name="an_comfort_probably">Можливо без світла %1$s</string>
+    <string name="an_formula_title">Як рахуємо індекс зручності</string>
+    <string name="an_formula_intro">Індекс від 0 до 100 складається з шести складових:</string>
+    <string name="an_formula_on">Гарантоване світло протягом дня</string>
+    <string name="an_formula_continuity">Найдовше безперервне вікно зі світлом (не більше 6 год)</string>
+    <string name="an_formula_fragmentation">Менше окремих вікон зі світлом</string>
+    <string name="an_formula_morning">Світло вранці 06–12</string>
+    <string name="an_formula_evening">Світло ввечері 17–22</string>
+    <string name="an_formula_short">Менше коротких вікон (до 1 год)</string>
+    <string name="an_formula_note">Показник розраховано за опублікованим графіком на вибрану дату; він не враховує фактичне споживання.</string>
+    <string name="an_final_disclaimer">Аналітика має ознайомлювальний характер і не є офіційною статистикою оператора. Фактичні відключення можуть відрізнятися від опублікованого графіка.</string>
+</resources>

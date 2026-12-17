@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API diagnostics screen strings (prefix: diag_). Keep in sync with values-ru. -->
+<resources>
+    <string name="diag_data_title">Стан даних</string>
+    <string name="diag_updated_relative">Оновлено %1$s</string>
+    <string name="diag_updated_unknown">Час оновлення невідомий</string>
+    <string name="diag_relative_now">щойно</string>
+    <string name="diag_relative_minutes">%1$d хв тому</string>
+    <string name="diag_relative_hours">%1$d год тому</string>
+    <string name="diag_relative_days">%1$d дн. тому</string>
+    <string name="diag_published_today">Графік опубліковано</string>
+    <string name="diag_not_published_today">Графік на сьогодні не опубліковано</string>
+    <string name="diag_last_attempt">Остання спроба</string>
+    <string name="diag_active_profile">Активний профіль</string>
+    <string name="diag_fetched_label">Оновлено за Києвом</string>
+    <string name="diag_reference_label">Довідник</string>
+    <string name="diag_revision_label">Ревізія графіка</string>
+    <string name="diag_refresh_now">Оновити зараз</string>
+    <string name="diag_copy_report">Скопіювати звіт</string>
+    <string name="diag_copied">Звіт скопійовано в буфер обміну</string>
+
+    <string name="diag_channel_direct">Напряму</string>
+    <string name="diag_channel_relay">Резервний канал</string>
+    <string name="diag_channel_cache">Кеш</string>
+    <string name="diag_channel_none">Немає даних</string>
+
+    <string name="diag_background_title">Фонова робота та дозволи</string>
+    <string name="diag_row_mode">Режим фону</string>
+    <string name="diag_mode_balanced">WorkManager</string>
+    <string name="diag_mode_exact">Точні будильники</string>
+    <string name="diag_mode_foreground">Фонова служба</string>
+    <string name="diag_row_exact">Точні будильники</string>
+    <string name="diag_exact_allowed">Дозволено</string>
+    <string name="diag_exact_denied">Немає дозволу</string>
+    <string name="diag_exact_not_needed">Не потрібно</string>
+    <string name="diag_row_notifications">Сповіщення</string>
+    <string name="diag_notifications_allowed">Дозволено</string>
+    <string name="diag_notifications_disabled">Вимкнено в системі чи застосунку</string>
+    <string name="diag_row_battery">Оптимізація батареї</string>
+    <string name="diag_battery_unrestricted">Без обмежень</string>
+    <string name="diag_battery_optimized">Увімкнено</string>
+    <string name="diag_row_work_periodic">Періодичне оновлення</string>
+    <string name="diag_row_work_boundary">Перевірка межі слоту A/B</string>
+    <string name="diag_row_work_alert">Наступне попередження</string>
+    <string name="diag_row_work_immediate">Негайне оновлення</string>
+    <string name="diag_work_state_enqueued">У черзі</string>
+    <string name="diag_work_state_running">Виконується</string>
+    <string name="diag_work_state_failed">Помилка</string>
+    <string name="diag_work_state_cancelled">Скасовано</string>
+    <string name="diag_work_state_succeeded">Завершено</string>
+    <string name="diag_work_state_blocked">Заблоковано</string>
+    <string name="diag_work_state_none">Не заплановано</string>
+    <string name="diag_row_history_db">Локальна історія</string>
+    <!-- %1$s formatted size in kilobytes, e.g. "12,4" -->
+    <string name="diag_history_size_kb">%1$s КБ</string>
+    <string name="diag_row_notifications_history">Сповіщення в історії</string>
+    <string name="diag_open_background">Фонова робота</string>
+    <string name="diag_open_notification_history">Історія сповіщень</string>
+    <string name="diag_open_notification_rules">Правила сповіщень</string>
+
+    <string name="diag_current_title">Поточні дані</string>
+    <string name="diag_source_label">Джерело</string>
+    <string name="diag_channel_label">Канал</string>
+    <string name="diag_dates_label">Дати у відповіді</string>
+    <string name="diag_timezone_label">Часовий пояс</string>
+    <string name="diag_warnings_title">Примітки до даних</string>
+
+    <string name="diag_log_title">Журнал оновлень</string>
+    <string name="diag_clear_title">Очистити журнал оновлень?</string>
+    <string name="diag_clear_text">Усі збережені записи про спроби оновлення буде видалено з пристрою.</string>
+    <string name="diag_log_empty_title">Записів ще немає</string>
+    <string name="diag_log_empty_text">Кожна спроба оновлення даних — у застосунку й у фоні — автоматично записується сюди. Локально зберігаються останні 40 записів.</string>
+
+    <string name="diag_trigger_manual">Вручну</string>
+    <string name="diag_trigger_app_start">Запуск застосунку</string>
+    <string name="diag_trigger_resume">Повернення до застосунку</string>
+    <string name="diag_trigger_auto">Автооновлення</string>
+    <string name="diag_trigger_worker_periodic">Фонове періодичне</string>
+    <string name="diag_trigger_worker_boundary">Межа слоту (фон)</string>
+    <string name="diag_trigger_worker_immediate">Негайне (фон)</string>
+    <string name="diag_trigger_worker_alert">Попередження (фон)</string>
+    <string name="diag_trigger_exact_alarm">Точний будильник</string>
+    <string name="diag_trigger_foreground_service">Фонова служба</string>
+
+    <!-- %1$d duration in milliseconds -->
+    <string name="diag_duration_ms">%1$d мс</string>
+    <string name="diag_from_cache_suffix">кеш</string>
+    <string name="diag_warnings_suffix">попереджень: %1$d</string>
+    <string name="diag_error_unknown">Невідома помилка</string>
+    <!-- %1$s date and time (dd.MM, HH:mm) -->
+    <string name="diag_attempt_fetched">Дані від %1$s (оновлено)</string>
+    <string name="diag_show_details">Показати технічні деталі</string>
+    <string name="diag_hide_details">Сховати</string>
+</resources>

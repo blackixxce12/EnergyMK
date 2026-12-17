@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared 1.1.0 core/hub/freshness strings (prefixes: core_, fresh_, more_, sub_, tab_). -->
+    <string name="prof_default_name">Мій дім</string>
+    <string name="tab_analytics">Аналітика</string>
+    <string name="tab_history">Історія</string>
+
+    <string name="sub_profiles">Адреси</string>
+    <string name="sub_address_search">Пошук за адресою</string>
+    <string name="sub_notification_settings">Сповіщення</string>
+    <string name="sub_notification_history">Історія сповіщень</string>
+    <string name="sub_export_backup">Експорт і резервні копії</string>
+    <string name="sub_diagnostics">Діагностика API</string>
+    <string name="sub_background_mode">Фонова робота</string>
+    <string name="action_back">Назад</string>
+
+    <string name="fresh_relative_now">щойно</string>
+    <string name="fresh_relative_minutes">%1$d хв тому</string>
+    <string name="fresh_relative_hours">%1$d год тому</string>
+    <string name="fresh_relative_days">%1$d дн. тому</string>
+    <string name="fresh_updated_relative">Оновлено %1$s</string>
+    <string name="fresh_channel_direct">Напряму</string>
+    <string name="fresh_channel_relay">Резервний канал</string>
+    <string name="fresh_channel_cache">Кеш</string>
+    <string name="fresh_channel_none">Немає даних</string>
+    <string name="fresh_published">Графік опубліковано</string>
+    <string name="fresh_not_published">Графік на сьогодні не опубліковано</string>
+    <string name="fresh_stale">Дані застаріли</string>
+    <string name="fresh_offline">Немає зв’язку</string>
+    <string name="fresh_a11y_open_diagnostics">Стан даних. Відкрити діагностику</string>
+
+    <string name="more_profiles_title">Мої адреси</string>
+    <string name="more_profiles_subtitle">Кілька об’єктів, власні кольори та правила сповіщень</string>
+    <string name="more_profiles_count">Збережено адрес: %1$d</string>
+    <string name="more_notif_rules_button">Правила сповіщень</string>
+    <string name="more_notif_history_button">Історія сповіщень</string>
+    <string name="more_background_title">Фонова робота</string>
+    <string name="more_background_subtitle">WorkManager, точні будильники або постійна служба</string>
+    <string name="more_export_title">Календар, експорт і резервні копії</string>
+    <string name="more_export_subtitle">CSV, JSON, .ics, синхронізація з календарем і перенесення налаштувань</string>
+    <string name="more_diag_title">Діагностика API</string>
+    <string name="more_widgets_v11">Утримуйте порожнє місце на головному екрані → «Віджети» → Energy MK. Під час додавання або довгим натисканням на віджет виберіть адресу, колірну схему й розмір. У шторці швидких налаштувань доступна плитка «Energy MK».</string>
+    <string name="more_active_profile">Активна адреса: %1$s</string>
+    <string name="more_open">Відкрити</string>
+
+    <string name="core_msg_profile_saved">Адресу збережено</string>
+    <string name="core_msg_profile_deleted">Адресу видалено</string>
+    <string name="core_msg_profile_limit">Досягнуто максимум адрес (%1$d)</string>
+    <string name="core_msg_last_profile">Не можна видалити єдину адресу</string>
+    <string name="core_msg_history_cleared">Історію оновлень очищено</string>
+    <string name="core_msg_notif_history_cleared">Історію сповіщень очищено</string>
+    <string name="core_export_saved">Файл збережено</string>
+    <string name="core_export_failed">Не вдалося зберегти файл</string>
+    <string name="core_export_read_failed">Не вдалося прочитати файл</string>
+    <string name="core_export_no_data">Немає даних для експорту</string>
+    <string name="core_backup_invalid">Файл не схожий на резервну копію Energy MK</string>
+    <string name="core_backup_restored">Налаштування відновлено з резервної копії</string>
+    <string name="core_calendar_synced">Календар оновлено: подій %1$d (додано %2$d, оновлено %3$d, видалено %4$d)</string>
+    <string name="core_calendar_failed">Не вдалося синхронізувати календар</string>
+    <string name="core_addr_save_profile">Зберегти як адресу</string>
+    <string name="core_addr_save_title">Зберегти адресу</string>
+    <string name="core_addr_save_text">Адресу буде додано до списку «Мої адреси» з власними кольором і правилами сповіщень.</string>
+    <string name="core_addr_save_name_label">Назва адреси</string>
+    <string name="core_addr_save_name_hint">Наприклад: Дім, Робота, Дача</string>
+    <string name="core_addr_save_color">Колір адреси</string>
+    <string name="core_addr_save_confirm">Зберегти</string>
+</resources>

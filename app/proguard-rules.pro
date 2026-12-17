@@ -12,10 +12,11 @@
 -keepclasseswithmembers class ** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class ua.mk.energy.app.core.**$$serializer { *; }
--keepclassmembers class ua.mk.energy.app.core.** {
+-keep,includedescriptorclasses class ua.mk.energy.app.**$$serializer { *; }
+-keepclassmembers class ua.mk.energy.app.** {
     *** Companion;
 }
--keepclasseswithmembers class ua.mk.energy.app.core.** {
+-keepclasseswithmembers class ua.mk.energy.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault

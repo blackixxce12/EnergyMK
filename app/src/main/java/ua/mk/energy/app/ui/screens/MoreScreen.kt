@@ -75,11 +75,13 @@ import ua.mk.energy.app.core.queueTypeSectionTitle
 import ua.mk.energy.app.core.transportLabel
 import ua.mk.energy.app.i18n.AppLanguage
 import ua.mk.energy.app.notifications.EnergyNotifications
+import ua.mk.energy.app.ui.AppSubScreen
 import ua.mk.energy.app.ui.AppTab
 import ua.mk.energy.app.ui.DataState
 import ua.mk.energy.app.ui.EnergyViewModel
 import ua.mk.energy.app.ui.components.EnergyCard
 import ua.mk.energy.app.ui.components.MsIcon
+import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.components.QueueBadge
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.util.KyivTime
@@ -104,6 +106,7 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     val data = dataState.data ?: return
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val selectedQueueName by viewModel.selectedQueueName.collectAsStateWithLifecycle()
+    val selectedQueueId by viewModel.selectedQueueId.collectAsStateWithLifecycle()
     val coarseNow by rememberKyivNow(30_000L)
     val uriHandler = LocalUriHandler.current
     var unavailableQueue by remember { mutableStateOf<QueueInfo?>(null) }
@@ -129,6 +132,12 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item(key = "profiles") {
+            ProfilesHubCard(
+                prefs = prefs,
+                onOpen = { viewModel.openSubScreen(AppSubScreen.PROFILES) },
+            )
+        }
         item(key = "appearance") {
             AppearanceCard(
                 themeMode = prefs.themeMode,
@@ -165,6 +174,28 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                     }
                 },
                 onTest = { viewModel.sendTestNotification() },
+                onOpenRules = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_SETTINGS) },
+                onOpenHistory = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_HISTORY) },
+            )
+        }
+        item(key = "background") {
+            HubCard(
+                icon = R.drawable.ic_ms_schedule,
+                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                title = s.raw(R.string.more_background_title),
+                subtitle = s.raw(R.string.more_background_subtitle),
+                onClick = { viewModel.openSubScreen(AppSubScreen.BACKGROUND_MODE) },
+            )
+        }
+        item(key = "export") {
+            HubCard(
+                icon = R.drawable.ic_ms_calendar_month,
+                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                title = s.raw(R.string.more_export_title),
+                subtitle = s.raw(R.string.more_export_subtitle),
+                onClick = { viewModel.openSubScreen(AppSubScreen.EXPORT_BACKUP) },
             )
         }
         item(key = "widgets") {
@@ -176,6 +207,7 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 dataState = dataState,
                 nowMs = coarseNow.epochMs,
                 onRefresh = { viewModel.refresh(true) },
+                onOpenDiagnostics = { viewModel.openSubScreen(AppSubScreen.DIAGNOSTICS) },
                 onOpenSite = {
                     try {
                         uriHandler.openUri("https://off.energy.mk.ua/")
@@ -188,6 +220,7 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
         item(key = "directory") {
             QueueDirectoryCard(
                 queues = data.queues,
+                selectedQueueId = selectedQueueId,
                 selectedQueueName = selectedQueueName,
                 onOpenQueue = { queue ->
                     viewModel.selectQueueById(queue.id)
@@ -417,6 +450,8 @@ private fun NotificationsCard(
     permissionGranted: Boolean,
     onToggle: (Boolean) -> Unit,
     onTest: () -> Unit,
+    onOpenRules: () -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     val s = LocalAppStrings.current
     EnergyCard {
@@ -482,6 +517,160 @@ private fun NotificationsCard(
                 maxLines = 2,
             )
         }
+        Spacer(Modifier.height(8.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onOpenRules,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MsIcon(R.drawable.ic_ms_tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = s.raw(R.string.more_notif_rules_button),
+                    maxLines = 3,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenHistory,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MsIcon(R.drawable.ic_ms_history, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = s.raw(R.string.more_notif_history_button),
+                    maxLines = 3,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilesHubCard(
+    prefs: ua.mk.energy.app.data.UserPrefs,
+    onOpen: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val active = prefs.activeProfile()
+    val activeName = active.name.ifBlank { s.raw(R.string.prof_default_name) }
+    EnergyCard(onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                MsIcon(
+                    R.drawable.ic_ms_location_on_fill,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(s.raw(R.string.more_profiles_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.raw(R.string.more_profiles_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            MsIcon(
+                R.drawable.ic_ms_chevron_right,
+                contentDescription = s.raw(R.string.more_open),
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            prefs.profiles.take(5).forEach { profile ->
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (profile.id == active.id) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (profile.id == active.id) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        ProfileColorDot(profile.colorIndex, size = 9.dp)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = profile.name.ifBlank { s.raw(R.string.prof_default_name) } + " · " + profile.queueName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = if (profile.id == active.id) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = s.raw(R.string.more_active_profile, activeName) + " · " + s.raw(R.string.more_profiles_count, prefs.profiles.size),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun HubCard(
+    icon: Int,
+    iconContainer: androidx.compose.ui.graphics.Color,
+    iconTint: androidx.compose.ui.graphics.Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    EnergyCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(iconContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                MsIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = iconTint)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            MsIcon(
+                R.drawable.ic_ms_chevron_right,
+                contentDescription = s.raw(R.string.more_open),
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -509,7 +698,7 @@ private fun WidgetsHintCard() {
                 Text(s.widgetsTitle, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    s.widgetsText,
+                    s.raw(R.string.more_widgets_v11),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -524,6 +713,7 @@ private fun DataCard(
     dataState: DataState,
     nowMs: Long,
     onRefresh: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onOpenSite: () -> Unit,
 ) {
     val s = LocalAppStrings.current
@@ -643,6 +833,15 @@ private fun DataCard(
                 Text(s.actionSite)
             }
         }
+        Spacer(Modifier.height(4.dp))
+        TextButton(
+            onClick = onOpenDiagnostics,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            MsIcon(R.drawable.ic_ms_info, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(s.raw(R.string.more_diag_title), fontWeight = FontWeight.SemiBold)
+        }
 
         if (data.warnings.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
@@ -706,6 +905,7 @@ private fun InfoRow(label: String, value: String) {
 @Composable
 private fun QueueDirectoryCard(
     queues: List<QueueInfo>,
+    selectedQueueId: Long,
     selectedQueueName: String,
     onOpenQueue: (QueueInfo) -> Unit,
     onUnavailableQueue: (QueueInfo) -> Unit,
@@ -758,7 +958,11 @@ private fun QueueDirectoryCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 list.forEach { q ->
-                    val selected = q.name == selectedQueueName
+                    val selected = if (q.type == "sub") {
+                        q.id == selectedQueueId || (selectedQueueId <= 0L && q.name == selectedQueueName)
+                    } else {
+                        false
+                    }
                     Surface(
                         onClick = {
                             if (q.type == "sub") onOpenQueue(q) else onUnavailableQueue(q)

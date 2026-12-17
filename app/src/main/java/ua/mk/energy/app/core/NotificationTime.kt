@@ -1,0 +1,111 @@
+package ua.mk.energy.app.core
+
+import java.time.LocalDate
+import java.time.ZoneId
+import ua.mk.energy.app.ui.util.KyivTime
+
+/**
+ * Epoch millis of the start of [slotIndex] (0..47) on [dateIso] interpreted
+ * as a Kyiv local wall-clock time in [zone].
+ *
+ * Resolving the wall time directly in the zone (instead of adding minutes to
+ * local midnight) keeps later slots aligned across DST transitions in spring
+ * and autumn.
+ */
+fun kyivSlotInstantMs(
+    dateIso: String,
+    slotIndex: Int,
+    zone: ZoneId = KyivTime.zone,
+): Long = LocalDate.parse(dateIso)
+    .atTime(slotIndex / 2, (slotIndex % 2) * 30)
+    .atZone(zone)
+    .toInstant()
+    .toEpochMilli()
+
+/**
+ * One maximal confirmed-OFF run merged across consecutive published calendar
+ * days. [endSlot] is exclusive on [endDate] (0..[Statuses.SLOT_COUNT]).
+ */
+data class MergedOffRun(
+    val startDate: String,
+    val startSlot: Int,
+    val endDate: String,
+    val endSlot: Int,
+)
+
+/**
+ * Finds maximal confirmed-OFF runs (`statusCategory == OFF`) in per-day slot
+ * statuses and merges runs that cross midnight: a run reaching slot 47 extends
+ * into the next consecutive published calendar date's leading OFF slots (and
+ * through fully-OFF following dates). A missing/unpublished date or a non-OFF
+ * first slot breaks the run.
+ *
+ * [daysByDate] maps ISO dates to per-slot status codes for one queue; entries
+ * with unparseable dates are ignored. The result is ordered by start date,
+ * then start slot.
+ */
+fun mergedOffRuns(daysByDate: Map<String, List<String>>): List<MergedOffRun> {
+    val statusesByDate = HashMap<String, List<String>>()
+    for ((rawDate, statuses) in daysByDate) {
+        val parsed = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: continue
+        statusesByDate.putIfAbsent(parsed.toString(), statuses)
+    }
+    if (statusesByDate.isEmpty()) return emptyList()
+    val orderedDates = statusesByDate.keys.sorted()
+
+    fun isOff(statuses: List<String>, index: Int): Boolean =
+        statusCategory(statuses.getOrElse(index) { Statuses.ON }) == StatusCategory.OFF
+
+    fun adjacentDate(dateIso: String, days: Long): String? =
+        runCatching { LocalDate.parse(dateIso).plusDays(days).toString() }.getOrNull()
+
+    val result = ArrayList<MergedOffRun>()
+    for (dateIso in orderedDates) {
+        val statuses = statusesByDate.getValue(dateIso)
+        var i = 0
+        while (i < Statuses.SLOT_COUNT) {
+            if (!isOff(statuses, i)) {
+                i++
+                continue
+            }
+            if (i == 0) {
+                // Leading OFF slots of a day whose immediately preceding calendar
+                // date is published and ends OFF belong to that earlier run.
+                val previousStatuses = adjacentDate(dateIso, -1)?.let { statusesByDate[it] }
+                if (previousStatuses != null && isOff(previousStatuses, Statuses.SLOT_COUNT - 1)) {
+                    while (i < Statuses.SLOT_COUNT && isOff(statuses, i)) i++
+                    continue
+                }
+            }
+            val runStart = i
+            var j = i + 1
+            while (j < Statuses.SLOT_COUNT && isOff(statuses, j)) j++
+
+            var endDate = dateIso
+            var endSlot = j
+            if (j >= Statuses.SLOT_COUNT) {
+                var nextDate = adjacentDate(dateIso, 1)
+                while (nextDate != null) {
+                    val nextStatuses = statusesByDate[nextDate] ?: break
+                    var k = 0
+                    while (k < Statuses.SLOT_COUNT && isOff(nextStatuses, k)) k++
+                    if (k == 0) break
+                    endDate = nextDate
+                    endSlot = k
+                    if (k < Statuses.SLOT_COUNT) break
+                    nextDate = adjacentDate(nextDate, 1)
+                }
+            }
+            result.add(
+                MergedOffRun(
+                    startDate = dateIso,
+                    startSlot = runStart,
+                    endDate = endDate,
+                    endSlot = endSlot,
+                ),
+            )
+            i = j
+        }
+    }
+    return result
+}

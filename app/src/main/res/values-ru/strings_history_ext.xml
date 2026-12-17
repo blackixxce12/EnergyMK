@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- History screen (1.1.0): schedule change history + visual diff. Prefix: hist_. -->
+
+    <!-- Header -->
+    <string name="hist_header_subtitle">Сохранённые на устройстве версии графика</string>
+    <string name="hist_loading">Загружаем историю…</string>
+
+    <!-- Empty / edge states -->
+    <string name="hist_empty_title">История пока пуста</string>
+    <string name="hist_empty_text">Снимки графика сохраняются локально после каждого успешного обновления данных. Первый снимок становится исходным графиком, а последующие фиксируют его изменения.</string>
+    <string name="hist_empty_scope">Активная очередь: %1$s</string>
+    <string name="hist_empty_refresh">Обновить данные</string>
+    <string name="hist_refreshing">Обновление…</string>
+    <string name="hist_pick_date_title">Выберите дату</string>
+    <string name="hist_pick_date_text">Выберите дату в списке выше, чтобы посмотреть сохранённые версии графика и их отличия.</string>
+    <string name="hist_date_empty_title">За эту дату снимков нет</string>
+    <string name="hist_date_empty_text">Для выбранной даты ещё нет сохранённых версий графика. Выберите другую дату или обновите данные.</string>
+
+    <!-- Republish summary -->
+    <string name="hist_summary_kicker">Локально зафиксированные перепубликации</string>
+    <string name="hist_summary_republishes">Перепубликации</string>
+    <string name="hist_summary_versions">Версии графика</string>
+    <string name="hist_summary_republishes_a11y">Перепубликаций: %1$d</string>
+    <string name="hist_summary_versions_a11y">Версий графика: %1$d</string>
+    <string name="hist_summary_no_republish">Оператор ещё не перепубликовывал график на эту дату</string>
+    <string name="hist_summary_times">Версий графика: %1$d · первый снимок в %2$s, последний в %3$s</string>
+
+    <!-- Version comparison -->
+    <string name="hist_compare_title">Сравнение версий</string>
+    <string name="hist_compare_subtitle">Выберите, какие версии показать и сравнить</string>
+    <string name="hist_selector_base">Было</string>
+    <string name="hist_selector_target">Стало</string>
+    <string name="hist_selector_a11y">%1$s: %2$s, снимок %3$s. Изменить версию</string>
+    <string name="hist_version_initial">Исходный график</string>
+    <string name="hist_version_change">Изменение №%1$d</string>
+    <string name="hist_mode_before">Было</string>
+    <string name="hist_mode_after">Стало</string>
+    <string name="hist_mode_diff">Изменения</string>
+    <string name="hist_display_before">Показано «Было»: %1$s · %2$s</string>
+    <string name="hist_display_after">Показано «Стало»: %1$s · %2$s</string>
+    <string name="hist_display_diff">Показано «Стало»: %1$s · %2$s; изменённые слоты выделены рамкой</string>
+    <string name="hist_single_version_note">Сохранён только исходный график. Когда оператор перепубликует график, здесь появится возможность сравнить версии.</string>
+    <string name="hist_block_changed">Изменено: %1$d</string>
+    <string name="hist_changed_suffix">, изменено</string>
+    <string name="hist_legend_unchanged">Без изменений</string>
+    <string name="hist_legend_changed">Изменено</string>
+
+    <!-- Diff notes and summary -->
+    <string name="hist_diff_same_version">Выбрана одна и та же версия. Выберите другие версии в полях «Было» и «Стало», чтобы увидеть разницу.</string>
+    <string name="hist_diff_no_changes">Изменений нет: статусы в обеих версиях совпадают. Попробуйте выбрать другие версии для сравнения.</string>
+    <string name="hist_diff_what_changed">Что изменилось</string>
+    <string name="hist_diff_added_outage">+ отключение: %1$s · %2$s</string>
+    <string name="hist_diff_removed_outage">− отключение: %1$s · %2$s</string>
+    <string name="hist_diff_added_uncertainty">+ «возможно»: %1$s · %2$s</string>
+    <string name="hist_diff_removed_uncertainty">− «возможно»: %1$s · %2$s</string>
+    <string name="hist_diff_uncertainty_to_outage">«возможно» → отключение: %1$s · %2$s</string>
+    <string name="hist_diff_outage_to_uncertainty">отключение → «возможно»: %1$s · %2$s</string>
+    <string name="hist_diff_detail_changed">уточнено: %1$s · %2$s</string>
+    <string name="hist_diff_group_meta">%1$s · %2$s · %3$s</string>
+    <string name="hist_diff_before_after">%1$s → %2$s</string>
+
+    <!-- Diff kind labels -->
+    <string name="hist_kind_added_outage">Добавлено отключение</string>
+    <string name="hist_kind_removed_outage">Отключение отменено</string>
+    <string name="hist_kind_added_uncertainty">Добавлено «возможно»</string>
+    <string name="hist_kind_removed_uncertainty">Убрано «возможно»</string>
+    <string name="hist_kind_uncertainty_to_outage">«Возможно» → отключение</string>
+    <string name="hist_kind_outage_to_uncertainty">Отключение → «возможно»</string>
+    <string name="hist_kind_detail_changed">Уточнён статус</string>
+
+    <!-- Version picker sheet -->
+    <string name="hist_picker_base_title">Версия «Было»</string>
+    <string name="hist_picker_target_title">Версия «Стало»</string>
+    <string name="hist_picker_subtitle">Выберите снимок из списка. Версии упорядочены от самой старой к самой новой.</string>
+    <string name="hist_picker_row_a11y">%1$s, снимок %2$s</string>
+    <string name="hist_picker_close">Закрыть</string>
+
+    <!-- Publication timeline -->
+    <string name="hist_timeline_title">Хронология публикаций</string>
+    <string name="hist_timeline_subtitle">Новые — выше · нажмите, чтобы сравнить с предыдущей</string>
+    <string name="hist_timeline_selected">Выбрано</string>
+    <string name="hist_timeline_initial_desc">Первый сохранённый снимок графика</string>
+    <string name="hist_timeline_no_changes">Статусы не изменились (обновлены сопутствующие данные)</string>
+    <string name="hist_timeline_group">%1$s: %2$s (%3$s)</string>
+    <string name="hist_timeline_a11y">%1$s, %2$s. %3$s. Нажмите, чтобы выбрать для сравнения</string>
+    <string name="hist_counts_light">Свет: %1$s</string>
+    <string name="hist_counts_off">Отключение: %1$s</string>
+    <string name="hist_counts_probably">Возможно: %1$s</string>
+
+    <!-- Footer -->
+    <string name="hist_footer_title">Как работает история</string>
+    <string name="hist_footer_local">История хранится только локально на этом устройстве. Время указано по Киеву (Europe/Kyiv, %1$s); каждые сутки содержат 48 получасовых слотов.</string>
+    <string name="hist_footer_snapshots">Новый снимок создаётся только после успешного обновления данных, если коды статусов хотя бы одного слота изменились. Это локально зафиксированные перепубликации, а не официальная история оператора.</string>
+    <string name="hist_footer_retention">Хранятся снимки за последние 45 дней, но не более 1200 версий на устройстве.</string>
+</resources>

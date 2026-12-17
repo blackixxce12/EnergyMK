@@ -30,8 +30,8 @@ android {
         applicationId = "ua.mk.energy.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         ndk {
             // Rust core is built and verified for ARM; excluding x86/x86_64
             // prevents installing a build whose native bridge has no library.
@@ -130,5 +130,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

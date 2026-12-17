@@ -3,6 +3,8 @@ package ua.mk.energy.app.i18n
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import java.util.Locale
 import ua.mk.energy.app.R
 
@@ -13,7 +15,7 @@ import ua.mk.energy.app.R
  * The plain properties and format functions below are generated from
  * res/values/strings.xml (uk) and res/values-ru/strings.xml (ru).
  */
-class AppStrings(private val res: Resources) {
+class AppStrings(private val res: Resources, val languageTag: String = AppLanguage.UK) {
 
     val appName: String = res.getString(R.string.app_name)
     val tabSchedule: String = res.getString(R.string.tab_schedule)
@@ -413,6 +415,18 @@ class AppStrings(private val res: Resources) {
     /** "2 слоти" / "2 слота" / "5 слотів" — pluralised slot count. */
     fun slotsCount(n: Int): String = res.getQuantityString(R.plurals.slots_count, n, n)
 
+    /**
+     * Direct access to feature-module string resources (profiles, history,
+     * analytics, exports, diagnostics, background mode). Keeps large 1.1.0
+     * feature modules self-contained while still binding to the active locale.
+     */
+    fun raw(@StringRes id: Int): String = res.getString(id)
+
+    fun raw(@StringRes id: Int, vararg args: Any): String = res.getString(id, *args)
+
+    fun rawQuantity(@PluralsRes id: Int, quantity: Int, vararg args: Any): String =
+        res.getQuantityString(id, quantity, *args)
+
     fun tr(key: String): String = when (key) {
         "network" -> coreErrorNetwork
         "rate_limited" -> coreErrorRateLimited
@@ -473,7 +487,7 @@ class AppStrings(private val res: Resources) {
             val config = Configuration(context.resources.configuration)
             config.setLocale(Locale.forLanguageTag(lang))
             val localized = context.createConfigurationContext(config)
-            return AppStrings(localized.resources)
+            return AppStrings(localized.resources, lang)
         }
     }
 }

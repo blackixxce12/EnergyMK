@@ -20,7 +20,7 @@ use jni::EnvUnowned;
 use crate::compare::CompareEnvelope;
 use crate::model::Envelope;
 
-pub const APP_VERSION: &str = "1.0.0";
+pub const APP_VERSION: &str = "1.1.0";
 
 /// Downloads fresh data from the site (direct first, relay fallback), builds
 /// the canonical model and writes it to the on-disk cache. On failure, returns

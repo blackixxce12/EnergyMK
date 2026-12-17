@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings resolved through AppStrings.raw(R.string.*) in the ViewModel; keep
+     them explicitly so resource shrinking can never drop runtime messages. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="UnusedResources"
+    tools:keep="@string/core_export_saved,@string/core_export_failed,@string/core_export_read_failed,@string/core_export_no_data,@string/core_calendar_synced,@string/core_calendar_failed" />

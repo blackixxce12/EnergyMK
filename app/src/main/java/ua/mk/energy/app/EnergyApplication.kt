@@ -26,6 +26,10 @@ class EnergyApplication : Application() {
         // language once DataStore has been read (there is no synchronous access
         // to preferences during Application.onCreate). Never overwrite an
         // existing channel with the hard-coded default before that read.
+        // Non-destructive: keeps the periodic worker and only creates a boundary
+        // chain if none is pending/running (a cold process start for a pending
+        // boundary job must not cancel that very job).
+        BackgroundWork.ensureScheduled(this)
         CoroutineScope(Dispatchers.IO).launch {
             val language = runCatching { preferences.flow.first().language }
                 .getOrDefault(AppLanguage.UK)
@@ -33,10 +37,9 @@ class EnergyApplication : Application() {
                 this@EnergyApplication,
                 AppStrings.forLanguage(this@EnergyApplication, language),
             )
+            // Reconciles the selected background mode (WorkManager / exact
+            // alarms / foreground service) without cancelling pending work.
+            BackgroundWork.syncMode(this@EnergyApplication)
         }
-        // Non-destructive: keeps the periodic worker and only creates a boundary
-        // chain if none is pending/running (a cold process start for a pending
-        // boundary job must not cancel that very job).
-        BackgroundWork.ensureScheduled(this)
     }
 }

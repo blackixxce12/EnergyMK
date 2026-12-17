@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 1.1.0 Quick Settings tile (prefix tile_). -->
+    <string name="tile_label">Energy MK</string>
+    <string name="tile_label_on">Свет · %1$s</string>
+    <string name="tile_label_probably">Возможно · %1$s</string>
+    <string name="tile_label_off">Без света · %1$s</string>
+    <string name="tile_label_no_data">Нет данных</string>
+    <string name="tile_label_no_schedule">Нет графика</string>
+    <string name="tile_label_non_sub">Нет подочереди</string>
+    <string name="tile_subtitle">%1$s · %2$s</string>
+    <string name="tile_subtitle_next">%1$s · %2$s · далее: %3$s</string>
+    <string name="tile_subtitle_no_data">%1$s · откройте приложение, чтобы обновить</string>
+    <string name="tile_subtitle_no_schedule">%1$s · график на сегодня не опубликован</string>
+    <string name="tile_subtitle_non_sub">%1$s · очередь %2$s</string>
+    <string name="tile_content_desc">%1$s, очередь %2$s, %3$s, слот %4$s</string>
+</resources>

@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ua.mk.energy.app.EnergyApplication
+import ua.mk.energy.app.tile.EnergyTileService
 
 /**
  * Single entry point for refreshing the home-screen widgets.
@@ -72,17 +73,32 @@ object WidgetUpdater {
             null
         } ?: IntArray(0)
 
-        // Nothing to draw: skip the preference/cache reads entirely.
-        if (statusIds.isEmpty() && scheduleIds.isEmpty()) return
+        // Nothing to draw: skip the preference/cache reads entirely, but still
+        // poke the quick-settings tile so it refreshes along with the data.
+        if (statusIds.isEmpty() && scheduleIds.isEmpty()) {
+            requestTileUpdate(context)
+            return
+        }
 
         // Serialise updates so two concurrent callers cannot publish stale state last.
         updateMutex.withLock {
             withContext(Dispatchers.IO) {
-                val state = loadWidgetState(app)
-                WidgetSnapshots.grid = if (scheduleIds.isNotEmpty()) buildGridSnapshot(state) else null
+                // Preferences and the cached envelope are read once and shared by
+                // every widget instance; each instance resolves its own profile,
+                // colour scheme and size on top of that snapshot.
+                val inputs = loadWidgetInputs(app)
+                val nowMs = System.currentTimeMillis()
 
                 for (id in statusIds) {
                     try {
+                        val config = WidgetConfigStore.load(context, id)
+                        val state = resolveWidgetState(
+                            context = context,
+                            prefs = inputs.prefs,
+                            envelope = inputs.envelope,
+                            nowMs = nowMs,
+                            config = config,
+                        )
                         manager.updateAppWidget(id, WidgetRenderer.statusViews(context, state, id))
                     } catch (t: Throwable) {
                         Log.w(TAG, "Unable to update status widget $id", t)
@@ -99,12 +115,35 @@ object WidgetUpdater {
                 val generation = gridGeneration
                 for (id in scheduleIds) {
                     try {
+                        val config = WidgetConfigStore.load(context, id)
+                        val state = resolveWidgetState(
+                            context = context,
+                            prefs = inputs.prefs,
+                            envelope = inputs.envelope,
+                            nowMs = nowMs,
+                            config = config,
+                        )
+                        // Publish this widget's grid snapshot (including its light flag)
+                        // before the launcher can bind the service for the new URI.
+                        WidgetSnapshots.put(id, buildGridSnapshot(state))
                         manager.updateAppWidget(id, WidgetRenderer.scheduleViews(context, state, id, generation))
                     } catch (t: Throwable) {
                         Log.w(TAG, "Unable to update schedule widget $id", t)
                     }
                 }
+                // Drop snapshots of schedule widgets that no longer exist.
+                WidgetSnapshots.retain(scheduleIds.toSet())
             }
+        }
+        requestTileUpdate(context)
+    }
+
+    /** Quick-settings tile mirrors the active profile; best-effort only. */
+    private fun requestTileUpdate(context: Context) {
+        try {
+            EnergyTileService.requestUpdate(context)
+        } catch (_: Throwable) {
+            // The tile service is optional for widget refreshes.
         }
     }
 

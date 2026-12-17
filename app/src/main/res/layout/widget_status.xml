@@ -11,6 +11,17 @@
     android:paddingEnd="10dp"
     android:paddingBottom="4dp">
 
+    <!-- Accent bar shown only for the "accent" colour scheme (tinted in code). -->
+    <ImageView
+        android:id="@+id/widget_accent_line"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginBottom="2dp"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_accent_line"
+        android:visibility="gone" />
+
     <!-- Header: brand wordmark, selected queue pill, refresh button -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -28,6 +39,7 @@
             android:src="@drawable/widget_ic_bolt" />
 
         <TextView
+            android:id="@+id/widget_brand_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
@@ -46,9 +58,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_chip_bg"
+            android:ellipsize="end"
             android:gravity="center"
             android:includeFontPadding="false"
             android:maxLines="1"
+            android:maxWidth="120dp"
             android:minHeight="20dp"
             android:minWidth="34dp"
             android:paddingStart="8dp"
@@ -365,6 +379,7 @@
         android:paddingBottom="2dp">
 
         <ImageView
+            android:id="@+id/widget_next_icon"
             android:layout_width="11dp"
             android:layout_height="11dp"
             android:contentDescription="@null"

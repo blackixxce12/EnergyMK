@@ -1,5 +1,6 @@
 package ua.mk.energy.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ua.mk.energy.app.i18n.AppStrings
+import ua.mk.energy.app.notifications.EnergyNotifications
 import ua.mk.energy.app.ui.EnergyApp
 import ua.mk.energy.app.ui.EnergyViewModel
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
@@ -25,6 +27,12 @@ class MainActivity : ComponentActivity() {
         // so Russian-pref users never see a first frame of Ukrainian text.
         splash.setKeepOnScreenCondition { !viewModel.prefsLoaded.value }
         super.onCreate(savedInstanceState)
+        // Process a notification/widget profile extra only for a fresh launch:
+        // on rotation the Intent is redelivered and must not re-apply a stale profile.
+        if (savedInstanceState == null) {
+            viewModel.openProfileFromNotification(intent?.getStringExtra(EnergyNotifications.EXTRA_PROFILE_ID))
+            intent?.removeExtra(EnergyNotifications.EXTRA_PROFILE_ID)
+        }
         enableEdgeToEdge()
         setContent {
             val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -42,5 +50,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.openProfileFromNotification(intent.getStringExtra(EnergyNotifications.EXTRA_PROFILE_ID))
+        intent.removeExtra(EnergyNotifications.EXTRA_PROFILE_ID)
     }
 }

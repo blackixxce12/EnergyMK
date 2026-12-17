@@ -26,7 +26,7 @@ pub const PATH_Q3: &str = "/api/outage-queue/by-type/3";
 pub const PATH_TIMESERIES: &str = "/api/schedule/time-series";
 
 const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
-const USER_AGENT: &str = "EnergyMK/1.0 (Android; Mykolaiv outage schedule client)";
+const USER_AGENT: &str = "EnergyMK/1.1 (Android; Mykolaiv outage schedule client)";
 /// Queues and time-series are re-downloaded at least every 6 hours.
 const REFERENCE_TTL_SECS: i64 = 6 * 60 * 60;
 

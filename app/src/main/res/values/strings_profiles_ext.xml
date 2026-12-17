@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Saved address profiles UI and reusable notification-rules editor (prefix: prof_). -->
+
+    <!-- Shared actions -->
+    <string name="prof_action_cancel">Скасувати</string>
+    <string name="prof_action_save">Зберегти</string>
+    <string name="prof_action_done">Готово</string>
+    <string name="prof_action_delete">Видалити</string>
+
+    <!-- Address colours -->
+    <string name="prof_color_blue">Синій</string>
+    <string name="prof_color_green">Зелений</string>
+    <string name="prof_color_amber">Бурштиновий</string>
+    <string name="prof_color_violet">Фіолетовий</string>
+    <string name="prof_color_rose">Рожевий</string>
+    <string name="prof_color_teal">Бірюзовий</string>
+    <string name="prof_color_orange">Помаранчевий</string>
+    <string name="prof_color_indigo">Індиго</string>
+
+    <!-- Profiles screen: header and cards -->
+    <string name="prof_header_title">Мої адреси</string>
+    <string name="prof_header_text">Одна адреса завжди активна — перемикайтеся одним дотиком. Статус усіх об’єктів видно одночасно, а кожна адреса має власний колір і правила сповіщень.</string>
+    <string name="prof_add_address">Додати адресу</string>
+    <string name="prof_limit_reached">Збережено максимальну кількість адрес (%1$d). Видаліть одну, щоб додати нову.</string>
+    <string name="prof_active_badge">Активна</string>
+    <string name="prof_tap_to_activate">Натисніть, щоб зробити активною</string>
+
+    <!-- Live status of a saved address -->
+    <string name="prof_status_now_slot">Зараз · слот %1$s</string>
+    <string name="prof_status_next">Далі: %1$s — %2$s</string>
+    <string name="prof_status_no_more_changes">До кінця дня без змін</string>
+    <string name="prof_status_schedule_not_published">Графік на сьогодні не опубліковано</string>
+    <string name="prof_status_no_data">Немає даних</string>
+    <string name="prof_status_queue_no_schedule">Черга без півгодинного графіка</string>
+
+    <!-- Notification summary on a profile card -->
+    <string name="prof_notif_global_off">Сповіщення вимкнено глобально</string>
+    <string name="prof_notif_profile_off">Сповіщення для адреси вимкнено</string>
+    <string name="prof_summary_warn">Попередження за %1$d хв</string>
+    <string name="prof_summary_no_warn">Без попередження</string>
+    <string name="prof_summary_outage_start">початок відключення</string>
+    <string name="prof_summary_restore">відновлення</string>
+    <string name="prof_summary_schedule">зміни графіка</string>
+    <string name="prof_summary_uncertainty">«можливо»</string>
+    <string name="prof_summary_quiet">тихі години %1$s</string>
+
+    <!-- Profile card actions -->
+    <string name="prof_action_open_schedule">Відкрити графік</string>
+    <string name="prof_action_edit">Змінити</string>
+    <string name="prof_action_notifications">Сповіщення</string>
+    <string name="prof_action_delete_a11y">Видалити адресу %1$s</string>
+
+    <!-- Delete confirmation -->
+    <string name="prof_delete_title">Видалити адресу «%1$s»?</string>
+    <string name="prof_delete_text">Профіль адреси та його правила сповіщень буде видалено. Графік і дані застосунку залишаться без змін.</string>
+
+    <!-- Profile editor sheet -->
+    <string name="prof_editor_title_new">Нова адреса</string>
+    <string name="prof_editor_title_edit">Редагувати адресу</string>
+    <string name="prof_editor_name_label">Назва адреси</string>
+    <string name="prof_editor_name_placeholder">Наприклад, Дім, Робота, Батьки</string>
+    <string name="prof_editor_name_helper">Необов’язково. Порожня назва показується як «%1$s».</string>
+    <string name="prof_editor_address_label">Адреса (необов’язково)</string>
+    <string name="prof_editor_address_placeholder">Вулиця, будинок, під’їзд</string>
+    <string name="prof_editor_section_queue">Черга ГПВ</string>
+    <string name="prof_editor_no_queues">Дані про черги ще не завантажено. Оновіть дані та спробуйте ще раз.</string>
+    <string name="prof_editor_queue_required">Виберіть чергу ГПВ, щоб зберегти адресу.</string>
+    <string name="prof_editor_section_color">Колір адреси</string>
+    <string name="prof_editor_color_a11y">Колір: %1$s</string>
+    <string name="prof_editor_make_active">Зробити активною</string>
+    <string name="prof_editor_make_active_subtitle">Одразу показувати графік цієї адреси</string>
+    <string name="prof_editor_find_by_address">Знайти за адресою</string>
+
+    <!-- Profile rules-only sheet -->
+    <string name="prof_rules_sheet_title">Сповіщення · %1$s</string>
+    <string name="prof_rules_master_off">Загальний перемикач сповіщень вимкнено, тому сповіщення не надходитимуть для жодної адреси.</string>
+
+    <!-- Reusable notification rules editor -->
+    <string name="prof_rules_title">Сповіщення для цієї адреси</string>
+    <string name="prof_rules_subtitle">Окремі правила для цього профілю; загальний перемикач діє для всіх адрес.</string>
+    <string name="prof_rules_warn_title">Попередження перед відключенням</string>
+    <string name="prof_rules_warn_off">Вимк</string>
+    <string name="prof_rules_warn_minutes">%1$d хв</string>
+    <string name="prof_rules_warn_helper">Попередження надсилається перед плановим відключенням, коли графік на сьогодні вже опубліковано.</string>
+    <string name="prof_rules_outage_start_title">Початок відключення</string>
+    <string name="prof_rules_outage_start_sub">Коли за графіком починається відключення</string>
+    <string name="prof_rules_restore_title">Відновлення електропостачання</string>
+    <string name="prof_rules_restore_sub">Коли живлення має повернутися за графіком</string>
+    <string name="prof_rules_schedule_title">Зміна графіка</string>
+    <string name="prof_rules_schedule_sub">Коли опубліковано новий графік або змінилися слоти</string>
+    <string name="prof_rules_uncertainty_title">Статус «Можливо»</string>
+    <string name="prof_rules_uncertainty_sub">Коли в слоті можливе відключення</string>
+    <string name="prof_rules_quiet_title">Тихі години</string>
+    <string name="prof_rules_quiet_subtitle">Сповіщення, що припадають на цей період (за Києвом), не надсилаються — вони залишаються в історії як пропущені.</string>
+    <string name="prof_rules_quiet_from">З %1$s</string>
+    <string name="prof_rules_quiet_to">До %1$s</string>
+    <string name="prof_rules_quiet_from_a11y">Початок тихих годин: %1$s. Змінити</string>
+    <string name="prof_rules_quiet_to_a11y">Кінець тихих годин: %1$s. Змінити</string>
+    <string name="prof_rules_quiet_period">Період: %1$s–%2$s</string>
+    <string name="prof_rules_quiet_overnight">Період через північ — тихі години тривають до ранку.</string>
+    <string name="prof_rules_quiet_equal">Початок і кінець збігаються — тихі години не діють.</string>
+    <string name="prof_rules_quiet_pick_start">Початок тихих годин</string>
+    <string name="prof_rules_quiet_pick_end">Кінець тихих годин</string>
+</resources>

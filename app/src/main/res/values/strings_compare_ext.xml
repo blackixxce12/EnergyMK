@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmp_comfort_title">Зручність графіка</string>
+    <string name="cmp_comfort_subtitle">Не лише сума годин: безперервність, кількість вікон, ранок і вечір</string>
+    <string name="cmp_comfort_score">%1$d / 100</string>
+    <string name="cmp_comfort_longest_on">Найдовше вікно зі світлом: %1$s</string>
+    <string name="cmp_comfort_longest_off">Найдовше відключення: %1$s</string>
+    <string name="cmp_comfort_on_windows">Вікон зі світлом: %1$d</string>
+    <string name="cmp_comfort_off_windows">Перерв без світла: %1$d</string>
+    <string name="cmp_comfort_short_windows">Коротких вікон (до 1 год): %1$d</string>
+    <string name="cmp_comfort_transitions">Перемикань статусу: %1$d</string>
+    <string name="cmp_comfort_morning">Ранок 06–12: %1$s</string>
+    <string name="cmp_comfort_evening">Вечір 17–22: %1$s</string>
+    <string name="cmp_comfort_formula" formatted="false">Індекс зручності 0–100 враховує: 35% — гарантований час зі світлом, 25% — найдовше безперервне вікно (до 6 год), 15% — менша кількість окремих вікон зі світлом, по 10% — доступність світла вранці (06–12) та ввечері (17–22), 5% — відсутність коротких вікон до 1 години. Розрахунок за опублікованим графіком на вибрану дату.</string>
+    <string name="cmp_comfort_note">Однакова сумарна кількість годин може бути зручнішою або незручнішою залежно від безперервності світла.</string>
+</resources>

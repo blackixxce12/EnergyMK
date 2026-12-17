@@ -60,6 +60,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import ua.mk.energy.app.R
+import ua.mk.energy.app.analytics.ComfortMetrics
+import ua.mk.energy.app.analytics.analyzeComfort
 import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.CompareResult
 import ua.mk.energy.app.core.CompareWindow
@@ -180,6 +182,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.compareResultItems(
         )
     }
     item(key = "structure") { StructureCard(result) }
+    item(key = "comfort-header") {
+        val s = LocalAppStrings.current
+        SectionHeader(
+            title = s.raw(R.string.cmp_comfort_title),
+            subtitle = s.raw(R.string.cmp_comfort_subtitle),
+        )
+    }
+    item(key = "comfort") { ComfortCard(data = data, result = result) }
     item(key = "timeline-header") {
         val s = LocalAppStrings.current
         Column {
@@ -219,6 +229,144 @@ private fun androidx.compose.foundation.lazy.LazyListScope.compareResultItems(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ComfortCard(data: AppData, result: CompareResult) {
+    val s = LocalAppStrings.current
+    val day = remember(data.days, result.date) {
+        data.days.firstOrNull { it.date == result.date && it.hasSchedule }
+    }
+    val selectedIds = remember(result.queues) { result.queues.map { it.id }.toSet() }
+    val metrics: List<ComfortMetrics> = remember(day, data.queues, selectedIds) {
+        if (day == null) emptyList() else {
+            val queues = data.queues.filter { it.type == "sub" && it.id in selectedIds }
+            analyzeComfort(day, queues)
+        }
+    }
+    EnergyCard {
+        if (metrics.isEmpty()) {
+            Text(
+                text = s.raw(R.string.cmp_comfort_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            metrics.forEachIndexed { index, metric ->
+                if (index > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = metric.rank.toString(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    QueueBadge(name = metric.queueName, large = false)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = s.raw(R.string.cmp_comfort_score, metric.comfortScore),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { metric.comfortScore / 100f },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                    color = if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.secondary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ComfortMetricChip(
+                        s.raw(
+                            R.string.cmp_comfort_longest_on,
+                            KyivTime.formatDuration(metric.longestOnMinutes, s),
+                        ),
+                        emphasized = true,
+                    )
+                    ComfortMetricChip(s.raw(R.string.cmp_comfort_on_windows, metric.onWindows))
+                    ComfortMetricChip(s.raw(R.string.cmp_comfort_short_windows, metric.shortOnWindows))
+                    ComfortMetricChip(s.raw(R.string.cmp_comfort_transitions, metric.transitions))
+                    ComfortMetricChip(
+                        s.raw(R.string.cmp_comfort_morning, KyivTime.formatDuration(metric.morningOnMinutes, s)),
+                    )
+                    ComfortMetricChip(
+                        s.raw(R.string.cmp_comfort_evening, KyivTime.formatDuration(metric.eveningOnMinutes, s)),
+                    )
+                    ComfortMetricChip(s.raw(R.string.cmp_comfort_off_windows, metric.offWindows))
+                    ComfortMetricChip(
+                        s.raw(R.string.cmp_comfort_longest_off, KyivTime.formatDuration(metric.longestOffMinutes, s)),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    MsIcon(
+                        R.drawable.ic_ms_info,
+                        contentDescription = null,
+                        modifier = Modifier.padding(top = 1.dp).size(15.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = s.raw(R.string.cmp_comfort_formula),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComfortMetricChip(text: String, emphasized: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (emphasized) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
         )
     }
 }

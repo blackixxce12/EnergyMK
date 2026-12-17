@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 1.1.0 smart notifications: channels, schedule changes, transitions, warnings, monitor (prefix ne_). -->
+    <string name="ne_monitor_channel_name">Мониторинг графика</string>
+    <string name="ne_monitor_channel_desc">Постоянное уведомление о текущем статусе света в фоновом режиме</string>
+
+    <string name="ne_schedule_change_title">График изменился: %1$s</string>
+    <string name="ne_schedule_change_body">%1$s · очередь %2$s на %3$s\n%4$s</string>
+    <string name="ne_change_added_outage">Добавлено отключение: %1$s</string>
+    <string name="ne_change_removed_outage">Отменено отключение: %1$s</string>
+    <string name="ne_change_added_uncertainty">Добавлено возможное отключение: %1$s</string>
+    <string name="ne_change_removed_uncertainty">Убрано возможное отключение: %1$s</string>
+    <string name="ne_change_uncertainty_to_outage">Возможное отключение стало плановым: %1$s</string>
+    <string name="ne_change_outage_to_uncertainty">Плановое отключение стало возможным: %1$s</string>
+    <string name="ne_change_detail">Уточнён статус: %1$s</string>
+    <string name="ne_change_more">Ещё изменений: %1$d</string>
+
+    <string name="ne_restore_title">Свет вернулся</string>
+    <string name="ne_restore_body">%1$s · очередь %2$s, слот %3$s. Свет есть по графику.\n%4$s</string>
+    <string name="ne_uncertainty_title">Возможное отключение</string>
+    <string name="ne_uncertainty_body">%1$s · очередь %2$s, слот %3$s. Статус неопределён: свет может пропасть.\n%4$s</string>
+    <string name="ne_outage_start_title">Свет пропал</string>
+    <string name="ne_outage_start_body">%1$s · очередь %2$s. Отключение длится: %3$s.\nСледующее включение: %4$s</string>
+
+    <string name="ne_warn_title">Свет пропадёт через %1$d мин</string>
+    <string name="ne_warn_body">%1$s · очередь %2$s\nПлановое отключение: %3$s\nСледующее включение: %4$s</string>
+
+    <string name="ne_monitor_title">Energy MK · мониторинг</string>
+    <string name="ne_monitor_placeholder">Обновляем данные графика…</string>
+    <string name="ne_monitor_body">%1$s · очередь %2$s: %3$s, слот %4$s</string>
+    <string name="ne_monitor_body_no_schedule">%1$s · очередь %2$s: график на сегодня не опубликован</string>
+    <string name="ne_monitor_body_no_data">Нет данных графика. Откройте приложение, чтобы обновить.</string>
+</resources>

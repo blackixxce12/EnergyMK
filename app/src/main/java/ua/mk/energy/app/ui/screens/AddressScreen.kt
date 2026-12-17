@@ -5,10 +5,12 @@ package ua.mk.energy.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,6 +44,7 @@ import ua.mk.energy.app.ui.components.rememberExpandedSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ua.mk.energy.app.R
 import ua.mk.energy.app.core.AddrItem
+import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.RecentAddress
 import ua.mk.energy.app.core.ResolvedQueue
 import ua.mk.energy.app.core.queueTypeLabel
@@ -65,9 +73,11 @@ import ua.mk.energy.app.ui.components.EnergyCard
 import ua.mk.energy.app.ui.components.ErrorBanner
 import ua.mk.energy.app.ui.components.MsIcon
 import ua.mk.energy.app.ui.components.NoticeBanner
+import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.components.QueueBadge
 import ua.mk.energy.app.ui.components.SectionHeader
 import ua.mk.energy.app.ui.components.SelectableRow
+import ua.mk.energy.app.ui.components.profileColorNameRes
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 
 private data class AddressStep(
@@ -92,6 +102,7 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     var pickerStep by rememberSaveable { mutableStateOf<String?>(null) }
     var unavailableQueue by remember { mutableStateOf<ResolvedQueue?>(null) }
     var confirmClearRecents by rememberSaveable { mutableStateOf(false) }
+    var saveCandidate by remember { mutableStateOf<ResolvedQueue?>(null) }
 
     val steps = remember(addressState, s) { buildSteps(s, addressState) }
     val hasAnySelection = addressState.selectedFilii != null
@@ -254,6 +265,7 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                             viewModel.openQueueFromAddress(queue.queueId, queue.queueName)
                         },
                         onUnavailable = { unavailableQueue = queue },
+                        onSaveProfile = { saveCandidate = queue },
                     )
                 }
             }
@@ -328,6 +340,26 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             dismissButton = {
                 TextButton(onClick = { confirmClearRecents = false }) { Text(s.actionCancel) }
             },
+        )
+    }
+
+    val candidate = saveCandidate
+    if (candidate != null) {
+        SaveProfileFromAddressDialog(
+            queue = candidate,
+            addressLabel = addressState.addressLabel,
+            initialColorIndex = prefs.profiles.size % ProfilePalette.SIZE,
+            onConfirm = { name, colorIndex ->
+                viewModel.createProfileFromAddress(
+                    addressLabel = addressState.addressLabel,
+                    queueId = candidate.queueId,
+                    queueName = candidate.queueName,
+                    name = name,
+                    colorIndex = colorIndex,
+                )
+                saveCandidate = null
+            },
+            onDismiss = { saveCandidate = null },
         )
     }
 
@@ -517,6 +549,7 @@ private fun ResolvedQueueCard(
     queue: ResolvedQueue,
     onOpenSchedule: () -> Unit,
     onUnavailable: () -> Unit,
+    onSaveProfile: () -> Unit,
 ) {
     val s = LocalAppStrings.current
     Surface(
@@ -592,9 +625,120 @@ private fun ResolvedQueueCard(
                     textAlign = TextAlign.Center,
                 )
             }
+            if (queue.queueType == "sub") {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onSaveProfile,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MsIcon(
+                        R.drawable.ic_ms_location_on,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = s.raw(R.string.core_addr_save_profile),
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun SaveProfileFromAddressDialog(
+    queue: ResolvedQueue,
+    addressLabel: String,
+    initialColorIndex: Int,
+    onConfirm: (name: String, colorIndex: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val suggestedName = remember(addressLabel, queue.queueName) {
+        addressLabel.split("•").lastOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?: queue.queueName
+    }
+    var name by remember(queue.queueId, queue.queueName) { mutableStateOf(suggestedName.take(AddressProfileNameMax)) }
+    var colorIndex by remember { mutableIntStateOf(initialColorIndex.coerceIn(0, ProfilePalette.SIZE - 1)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.raw(R.string.core_addr_save_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = s.raw(R.string.core_addr_save_text) + " · " + s.queueLabel(queue.queueName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(AddressProfileNameMax) },
+                    label = { Text(s.raw(R.string.core_addr_save_name_label)) },
+                    placeholder = { Text(s.raw(R.string.core_addr_save_name_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = s.raw(R.string.core_addr_save_color),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    repeat(ProfilePalette.SIZE) { index ->
+                        val selected = index == colorIndex
+                        val colorLabel = s.raw(profileColorNameRes(index))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                if (selected) 2.dp else 1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = selected,
+                                    onClick = { colorIndex = index },
+                                    role = Role.RadioButton,
+                                )
+                                .semantics { contentDescription = colorLabel },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                ProfileColorDot(index, size = 20.dp)
+                                if (selected) {
+                                    MsIcon(
+                                        R.drawable.ic_ms_check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.trim(), colorIndex) }) {
+                Text(s.raw(R.string.core_addr_save_confirm), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.actionCancel) }
+        },
+    )
+}
+
+private const val AddressProfileNameMax = 40
 
 @Composable
 private fun RecentAddressRow(recent: RecentAddress, onClick: () -> Unit) {

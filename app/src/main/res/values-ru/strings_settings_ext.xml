@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification settings, notification history and background mode strings.
+     Prefixes: nset_ (notification settings), nhist_ (notification history), bg_ (background mode).
+     Keep in sync with values/strings_settings_ext.xml. -->
+<resources>
+    <!-- Notification settings: master card -->
+    <string name="nset_title">Уведомления</string>
+    <string name="nset_subtitle">Правила для каждого адреса и история доставки</string>
+    <string name="nset_master_toggle_text">Отправлять уведомления об изменении статуса света, обновлении графика и предупреждения об отключении. Проверка работает в фоне.</string>
+    <string name="nset_permission_denied">Уведомления отключены в системе. Разрешите их в настройках приложения.</string>
+    <string name="nset_notifications_blocked">Уведомления заблокированы в системных настройках приложения</string>
+    <string name="nset_system_blocked_text">Система блокирует уведомления Energy MK: канал отключён или запрещён показ. Разрешите уведомления в настройках системы.</string>
+    <string name="nset_open_system_settings">Настройки системы</string>
+    <string name="nset_test_button">Отправить тестовое уведомление</string>
+    <string name="nset_history_button">История уведомлений</string>
+    <string name="nset_background_button">Фоновая работа</string>
+    <!-- %1$d number of missed notifications shown as a badge on the history button -->
+    <string name="nset_missed_badge">Пропущено: %1$d</string>
+
+    <!-- Notification settings: how rules work -->
+    <string name="nset_how_title">Как работают правила</string>
+    <string name="nset_how_bullet_warn">Предупреждение об отключении за 5, 10, 15 или 30 мин до начала</string>
+    <string name="nset_how_bullet_start">Начало отключения света</string>
+    <string name="nset_how_bullet_restore">Восстановление света</string>
+    <string name="nset_how_bullet_schedule">Изменение опубликованного графика</string>
+    <string name="nset_how_bullet_uncertainty">Статус «возможно» (неопределённое состояние)</string>
+    <string name="nset_how_bullet_quiet">Тихие часы по киевскому времени</string>
+    <string name="nset_how_bullet_profiles">У каждого адреса свои правила и отдельные уведомления</string>
+    <string name="nset_how_note_battery">В режиме экономии батареи система может задерживать уведомления. Выберите точный режим или фоновую службу в разделе «Фоновая работа».</string>
+
+    <!-- Notification settings: per-address rules -->
+    <string name="nset_profiles_section">Правила по адресам</string>
+    <!-- %1$d number of saved addresses, %2$s display name of the active address -->
+    <string name="nset_profiles_subtitle">Адресов: %1$d · активный: %2$s</string>
+    <string name="nset_active_badge">Активный</string>
+    <string name="nset_edit_rules">Настроить правила</string>
+    <!-- %1$d warning lead time in minutes -->
+    <string name="nset_summary_warn">Предупреждение за %1$d мин</string>
+    <string name="nset_summary_no_warn">Без предупреждения</string>
+    <string name="nset_summary_profile_off">Уведомления для адреса отключены</string>
+    <string name="nset_summary_master_off">Глобально уведомления отключены</string>
+    <string name="nset_flag_start">начало</string>
+    <string name="nset_flag_restore">восстановление</string>
+    <string name="nset_flag_schedule">изменения графика</string>
+    <string name="nset_flag_uncertainty">«возможно»</string>
+    <string name="nset_summary_no_events">Ни одно событие не выбрано</string>
+    <!-- %1$s quiet hours start (HH:mm), %2$s quiet hours end (HH:mm) -->
+    <string name="nset_summary_quiet">Тихие часы: %1$s–%2$s (по Киеву)</string>
+    <string name="nset_footer">История уведомлений хранится только на этом устройстве (до 150 последних записей). Уведомления каждого адреса содержат его название и свои правила.</string>
+
+    <!-- Notification settings: per-address rules sheet -->
+    <!-- %1$s address display name -->
+    <string name="nset_sheet_title">Уведомления · %1$s</string>
+    <string name="nset_save">Сохранить</string>
+    <string name="nset_rules_saved">Правила уведомлений сохранены</string>
+
+    <!-- Notification history: summary -->
+    <string name="nhist_title">История уведомлений</string>
+    <string name="nhist_subtitle">Последние 150 записей на этом устройстве</string>
+    <string name="nhist_stat_total">Всего</string>
+    <string name="nhist_stat_posted">Отправлено</string>
+    <string name="nhist_stat_missed">Пропущено</string>
+    <!-- %1$d number of records in the filter -->
+    <string name="nhist_filter_all">Все (%1$d)</string>
+    <string name="nhist_filter_posted">Отправленные (%1$d)</string>
+    <string name="nhist_filter_missed">Пропущенные (%1$d)</string>
+    <string name="nhist_clear">Очистить историю</string>
+    <string name="nhist_clear_title">Очистить историю уведомлений?</string>
+    <string name="nhist_clear_text">Все сохранённые записи об отправленных и пропущенных уведомлениях будут удалены с этого устройства. Отменить действие нельзя.</string>
+    <string name="nhist_clear_confirm">Очистить</string>
+
+    <!-- Notification history: empty and filtered states -->
+    <string name="nhist_empty_title">Пока пусто</string>
+    <string name="nhist_empty_text">Здесь появятся отправленные и пропущенные уведомления. Если сработали тихие часы или система запретила показ, запись всё равно останется в истории.</string>
+    <string name="nhist_empty_limit">Хранятся только последние 150 записей; история не покидает устройство.</string>
+    <string name="nhist_test_button">Отправить тестовое уведомление</string>
+    <string name="nhist_filter_empty_title">Нет записей для этого фильтра</string>
+    <string name="nhist_filter_empty_text">Измените фильтр или отправьте тестовое уведомление, чтобы увидеть записи.</string>
+    <string name="nhist_show_all">Показать все</string>
+
+    <!-- Notification history: record card -->
+    <string name="nhist_delivery_posted">Отправлено</string>
+    <string name="nhist_delivery_quiet">Пропущено · тихие часы</string>
+    <string name="nhist_delivery_system">Пропущено · система</string>
+    <string name="nhist_delivery_failed">Ошибка</string>
+    <!-- %1$s date and time (dd.MM, HH:mm Kyiv), %2$s address profile name, %3$s queue name -->
+    <string name="nhist_meta">%1$s · %2$s · Очередь %3$s</string>
+    <string name="nhist_show_more">Показать больше</string>
+    <string name="nhist_show_less">Свернуть</string>
+    <!-- %1$s technical failure detail -->
+    <string name="nhist_failed_detail">Причина: %1$s</string>
+
+    <!-- Background mode settings: intro -->
+    <string name="bg_intro_title">Как обновлять данные в фоне</string>
+    <string name="bg_intro_text">Режим определяет, как часто приложение проверяет график и отправляет уведомления. Чем точнее обновления, тем больше энергии расходует батарея.</string>
+    <!-- %1$s title of the currently selected mode -->
+    <string name="bg_current_mode">Сейчас выбран: %1$s</string>
+    <string name="bg_section_title">Режим фоновой работы</string>
+
+    <!-- Background mode settings: mode options -->
+    <string name="bg_mode_balanced_title">Сбалансированный</string>
+    <string name="bg_mode_balanced_desc">Периодическое обновление через WorkManager примерно каждые 30 минут. Работает без специальных разрешений и почти не расходует батарею.</string>
+    <string name="bg_mode_balanced_pro">Экономно расходует батарею, не нужны дополнительные разрешения</string>
+    <string name="bg_mode_balanced_con">Система может откладывать проверки, поэтому уведомления иногда приходят с задержкой</string>
+    <string name="bg_mode_exact_title">Точно</string>
+    <string name="bg_mode_exact_desc">Точные будильники Android будят приложение в начале каждого 30-минутного слота. Требует разрешения «Будильники и напоминания».</string>
+    <string name="bg_mode_exact_pro">Уведомления об изменении статуса приходят вовремя, без задержек WorkManager</string>
+    <string name="bg_mode_exact_con">Без разрешения на точные будильники приложение автоматически использует WorkManager</string>
+    <string name="bg_mode_exact_con2">Некоторые производители всё равно ограничивают точные будильники в режиме энергосбережения</string>
+    <string name="bg_mode_foreground_title">Фоновая служба</string>
+    <string name="bg_mode_foreground_desc">Постоянная служба проверяет график каждые 30 секунд и показывает постоянное малозаметное уведомление. Запускается после перезагрузки телефона и работает, пока вы не смените режим.</string>
+    <string name="bg_mode_foreground_pro">Максимальная точность: проверка каждые 30 секунд и быстрая реакция на изменения</string>
+    <string name="bg_mode_foreground_con">Больше всего расходует батарею</string>
+    <string name="bg_mode_foreground_con2">В шторке постоянно видно уведомление службы; систему может остановить её из настроек</string>
+
+    <!-- Background mode settings: runtime status -->
+    <string name="bg_status_title">Состояние системы</string>
+    <string name="bg_exact_status_allowed">Точные будильники: разрешено</string>
+    <string name="bg_exact_status_denied">Точные будильники: не разрешено</string>
+    <string name="bg_exact_status_not_needed">Точные будильники: не требуется (Android &lt; 12)</string>
+    <string name="bg_exact_missing_banner">Режим «Точно» выбран, но разрешения нет — сейчас используется WorkManager с возможными задержками</string>
+    <string name="bg_exact_active_line">Режим «Точно» активен: будильники будут срабатывать вовремя</string>
+    <string name="bg_exact_grant">Разрешить</string>
+    <string name="bg_notif_status_allowed">Уведомления: разрешены</string>
+    <string name="bg_notif_status_denied">Уведомления: отключены</string>
+    <string name="bg_notif_denied_hint">Без разрешения уведомления не будут приходить, даже если фоновый режим включён.</string>
+    <string name="bg_notif_open">Настроить уведомления</string>
+    <string name="bg_battery_status_ok">Ограничения батареи: без ограничений</string>
+    <string name="bg_battery_status_optimized">Ограничения батареи: оптимизация включена</string>
+    <string name="bg_battery_hint">Android или оболочка производителя может задерживать фоновую работу. Выберите «Без ограничений», чтобы разрешить работу в фоне.</string>
+    <string name="bg_battery_open">Настройки батареи</string>
+    <string name="bg_link_diagnostics">Диагностика API</string>
+    <string name="bg_link_rules">Правила уведомлений</string>
+
+    <!-- Background mode settings: honest limitations -->
+    <string name="bg_limits_title">Ограничения</string>
+    <string name="bg_limits_force_stop">Принудительная остановка приложения или агрессивная оптимизация производителя могут остановить фоновую работу до следующего запуска.</string>
+    <string name="bg_limits_service">В режиме «Фоновая служба» в шторке постоянно видно уведомление; службу можно остановить из системных настроек.</string>
+    <string name="bg_limits_switch">Переключение режимов действует сразу, без перезапуска приложения.</string>
+</resources>

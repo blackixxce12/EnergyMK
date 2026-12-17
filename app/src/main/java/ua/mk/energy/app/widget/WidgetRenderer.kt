@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.net.toUri
@@ -15,6 +16,7 @@ import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.notifications.EnergyNotifications
 import ua.mk.energy.app.ui.util.KyivTime
 
 /**
@@ -22,6 +24,10 @@ import ua.mk.energy.app.ui.util.KyivTime
  * Only classic RemoteViews setters are used so everything works down to API 26:
  * text and resources are swapped, state containers are toggled with visibility,
  * and no dynamic view-background mutation is required.
+ *
+ * Every config-dependent property (backgrounds, text colours, icon tints,
+ * accent bar, compact-mode visibilities) is explicitly set on every render so
+ * switching colour scheme or size never leaves stale styling behind.
  */
 internal object WidgetRenderer {
 
@@ -30,6 +36,24 @@ internal object WidgetRenderer {
     private const val REQ_SCHEDULE_OPEN = 4201
     private const val REQ_SCHEDULE_REFRESH = 4202
     private const val REQ_SCHEDULE_GRID = 4203
+    private const val REQUEST_CODE_STRIDE = 256
+
+    // Dark "navy" palette (original widget look).
+    private val NAVY_TEXT_PRIMARY = 0xFFFFFFFF.toInt()
+    private val NAVY_TEXT_SECONDARY = 0xFFB9D3EA.toInt()
+    private val NAVY_TEXT_FOOTER = 0xFF8FB4D6.toInt()
+    private val NAVY_NEXT_TEXT = 0xFFE6F0FA.toInt()
+    private val NAVY_SUMMARY_ON = 0xFF4ADE80.toInt()
+    private val NAVY_SUMMARY_OFF = 0xFFF87171.toInt()
+    private val NAVY_SUMMARY_PROBABLY = 0xFFFBBF24.toInt()
+
+    // Light palette (dark text and pastel surfaces with accessible contrast).
+    private val LIGHT_TEXT_PRIMARY = 0xFF0B2E4F.toInt()
+    private val LIGHT_TEXT_SECONDARY = 0xFF35506B.toInt()
+    private val LIGHT_TEXT_FOOTER = 0xFF5A7188.toInt()
+    private val LIGHT_SUMMARY_ON = 0xFF15803D.toInt()
+    private val LIGHT_SUMMARY_OFF = 0xFFB91C1C.toInt()
+    private val LIGHT_SUMMARY_PROBABLY = 0xFFB45309.toInt()
 
     /** FLAG_MUTABLE only exists on API 31+; older releases are mutable by default. */
     private val mutableFlag: Int
@@ -42,12 +66,23 @@ internal object WidgetRenderer {
     fun statusViews(context: Context, state: WidgetState, appWidgetId: Int): RemoteViews {
         val s = state.s
         val views = RemoteViews(context.packageName, R.layout.widget_status)
+        val compact = state.config.isCompact
+        val header = headerText(state)
+
+        applyStatusTheme(views, state)
 
         // Header interactions are identical in every state.
-        views.setTextViewText(R.id.widget_queue_pill, state.queueName)
+        val profileId = state.resolvedProfileId
+        views.setTextViewText(R.id.widget_queue_pill, header)
         views.setContentDescription(R.id.widget_refresh, s.widgetRefresh)
-        views.setOnClickPendingIntent(R.id.widget_refresh, refreshPendingIntent(context, REQ_STATUS_REFRESH))
-        views.setOnClickPendingIntent(R.id.widget_status_root, openAppPendingIntent(context, REQ_STATUS_OPEN))
+        views.setOnClickPendingIntent(
+            R.id.widget_refresh,
+            refreshPendingIntent(context, REQ_STATUS_REFRESH, appWidgetId),
+        )
+        views.setOnClickPendingIntent(
+            R.id.widget_status_root,
+            openAppPendingIntent(context, REQ_STATUS_OPEN, appWidgetId, profileId),
+        )
 
         // Reset every switchable part, then enable what the current state needs.
         views.setViewVisibility(R.id.widget_status_active, View.GONE)
@@ -85,13 +120,15 @@ internal object WidgetRenderer {
                 views.setViewVisibility(progressId, View.VISIBLE)
                 views.setProgressBar(progressId, 100, percent, false)
 
-                views.setViewVisibility(R.id.widget_next_row, View.VISIBLE)
-                views.setTextViewText(R.id.widget_next_text, nextChangeText(state, statuses))
+                if (!compact) {
+                    views.setViewVisibility(R.id.widget_next_row, View.VISIBLE)
+                    views.setTextViewText(R.id.widget_next_text, nextChangeText(state, statuses))
 
-                val updated = state.updatedLabel
-                if (updated != null) {
-                    views.setViewVisibility(R.id.widget_status_footer, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_status_footer, updated)
+                    val updated = state.updatedLabel
+                    if (updated != null) {
+                        views.setViewVisibility(R.id.widget_status_footer, View.VISIBLE)
+                        views.setTextViewText(R.id.widget_status_footer, updated)
+                    }
                 }
             }
 
@@ -99,21 +136,13 @@ internal object WidgetRenderer {
                 views.setViewVisibility(R.id.widget_status_noschedule, View.VISIBLE)
                 views.setTextViewText(R.id.widget_noschedule_title, s.widgetNoScheduleToday)
                 views.setTextViewText(R.id.widget_noschedule_subtitle, todayTitle(state))
-                val updated = state.updatedLabel
-                if (updated != null) {
-                    views.setViewVisibility(R.id.widget_status_footer, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_status_footer, updated)
-                }
+                showStatusFooter(views, state, compact)
             }
 
             WidgetUiState.NON_SUB -> {
                 views.setViewVisibility(R.id.widget_status_nonsub, View.VISIBLE)
                 views.setTextViewText(R.id.widget_nonsub_title, s.widgetNonSub)
-                val updated = state.updatedLabel
-                if (updated != null) {
-                    views.setViewVisibility(R.id.widget_status_footer, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_status_footer, updated)
-                }
+                showStatusFooter(views, state, compact)
             }
 
             WidgetUiState.NO_DATA -> {
@@ -125,6 +154,81 @@ internal object WidgetRenderer {
         return views
     }
 
+    private fun showStatusFooter(views: RemoteViews, state: WidgetState, compact: Boolean) {
+        if (compact) return
+        val updated = state.updatedLabel ?: return
+        views.setViewVisibility(R.id.widget_status_footer, View.VISIBLE)
+        views.setTextViewText(R.id.widget_status_footer, updated)
+    }
+
+    /**
+     * Applies the colour scheme to every themed view of the status widget:
+     * navy = original dark card; light = light card with dark text; accent =
+     * navy card plus a top accent bar tinted with the profile colour.
+     */
+    private fun applyStatusTheme(views: RemoteViews, state: WidgetState) {
+        val light = state.isLight
+
+        views.setInt(
+            R.id.widget_status_root,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_card_bg_light else R.drawable.widget_card_bg,
+        )
+        applyAccentLine(views, state)
+
+        views.setTextColor(
+            R.id.widget_brand_title,
+            if (light) LIGHT_TEXT_PRIMARY else NAVY_TEXT_PRIMARY,
+        )
+
+        views.setInt(
+            R.id.widget_queue_pill,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_chip_bg_light else R.drawable.widget_chip_bg,
+        )
+        views.setTextColor(
+            R.id.widget_queue_pill,
+            if (light) LIGHT_TEXT_PRIMARY else NAVY_TEXT_PRIMARY,
+        )
+
+        views.setInt(
+            R.id.widget_refresh,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_refresh_bg_light else R.drawable.widget_refresh_bg,
+        )
+        views.setInt(
+            R.id.widget_refresh,
+            "setColorFilter",
+            if (light) LIGHT_TEXT_SECONDARY else NAVY_TEXT_PRIMARY,
+        )
+
+        val primary = if (light) LIGHT_TEXT_PRIMARY else NAVY_TEXT_PRIMARY
+        val secondary = if (light) LIGHT_TEXT_SECONDARY else NAVY_TEXT_SECONDARY
+        val footer = if (light) LIGHT_TEXT_FOOTER else NAVY_TEXT_FOOTER
+
+        views.setTextColor(R.id.widget_status_label, primary)
+        views.setTextColor(R.id.widget_status_subtitle, secondary)
+        views.setTextColor(R.id.widget_noschedule_title, primary)
+        views.setTextColor(R.id.widget_noschedule_subtitle, secondary)
+        views.setTextColor(R.id.widget_nonsub_title, primary)
+        views.setTextColor(R.id.widget_nodata_title, primary)
+        views.setTextColor(R.id.widget_nodata_text, secondary)
+
+        views.setInt(
+            R.id.widget_next_row,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_next_bg_light else R.drawable.widget_next_bg,
+        )
+        views.setTextColor(R.id.widget_next_text, if (light) LIGHT_TEXT_PRIMARY else NAVY_NEXT_TEXT)
+        views.setInt(
+            R.id.widget_next_icon,
+            "setColorFilter",
+            if (light) LIGHT_TEXT_SECONDARY else NAVY_TEXT_SECONDARY,
+        )
+
+        views.setTextColor(R.id.widget_status_footer, footer)
+    }
+
     // -----------------------------------------------------------------------
     // Schedule widget
     // -----------------------------------------------------------------------
@@ -133,12 +237,29 @@ internal object WidgetRenderer {
     fun scheduleViews(context: Context, state: WidgetState, appWidgetId: Int, gridGeneration: Long): RemoteViews {
         val s = state.s
         val views = RemoteViews(context.packageName, R.layout.widget_schedule)
+        val compact = state.config.isCompact
+        val header = headerText(state)
 
+        applyScheduleTheme(views, state)
+
+        // Compact size hides the day summary and the legend, keeping the date,
+        // title, grid and footer.
+        val secondaryVisibility = if (compact) View.GONE else View.VISIBLE
+        views.setViewVisibility(R.id.widget_schedule_summary_row, secondaryVisibility)
+        views.setViewVisibility(R.id.widget_schedule_legend_row, secondaryVisibility)
+
+        val profileId = state.resolvedProfileId
         views.setTextViewText(R.id.widget_schedule_title, s.widgetScheduleLabel)
-        views.setTextViewText(R.id.widget_queue_pill, state.queueName)
+        views.setTextViewText(R.id.widget_queue_pill, header)
         views.setContentDescription(R.id.widget_refresh, s.widgetRefresh)
-        views.setOnClickPendingIntent(R.id.widget_refresh, refreshPendingIntent(context, REQ_SCHEDULE_REFRESH))
-        views.setOnClickPendingIntent(R.id.widget_schedule_root, openAppPendingIntent(context, REQ_SCHEDULE_OPEN))
+        views.setOnClickPendingIntent(
+            R.id.widget_refresh,
+            refreshPendingIntent(context, REQ_SCHEDULE_REFRESH, appWidgetId),
+        )
+        views.setOnClickPendingIntent(
+            R.id.widget_schedule_root,
+            openAppPendingIntent(context, REQ_SCHEDULE_OPEN, appWidgetId, profileId),
+        )
 
         views.setViewVisibility(R.id.widget_schedule_active, View.GONE)
         views.setViewVisibility(R.id.widget_schedule_empty, View.GONE)
@@ -174,7 +295,10 @@ internal object WidgetRenderer {
                 // stable public API for API 26+; per-instance intents are told apart by their
                 // unique data URI (set in gridAdapterIntent).
                 views.setRemoteAdapter(R.id.widget_schedule_grid, gridAdapterIntent(context, appWidgetId, gridGeneration))
-                views.setPendingIntentTemplate(R.id.widget_schedule_grid, gridTemplatePendingIntent(context))
+                views.setPendingIntentTemplate(
+                    R.id.widget_schedule_grid,
+                    gridTemplatePendingIntent(context, appWidgetId, profileId),
+                )
 
                 views.setViewVisibility(R.id.widget_schedule_footer_row, View.VISIBLE)
                 views.setTextViewText(R.id.widget_schedule_updated, state.updatedLabel.orEmpty())
@@ -217,6 +341,90 @@ internal object WidgetRenderer {
         return views
     }
 
+    /**
+     * Applies the colour scheme to every themed view of the schedule widget.
+     * The grid cells read the light flag from the per-widget [ScheduleGridSnapshot].
+     */
+    private fun applyScheduleTheme(views: RemoteViews, state: WidgetState) {
+        val light = state.isLight
+
+        views.setInt(
+            R.id.widget_schedule_root,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_card_bg_light else R.drawable.widget_card_bg,
+        )
+        applyAccentLine(views, state)
+
+        val primary = if (light) LIGHT_TEXT_PRIMARY else NAVY_TEXT_PRIMARY
+        val secondary = if (light) LIGHT_TEXT_SECONDARY else NAVY_TEXT_SECONDARY
+        val footer = if (light) LIGHT_TEXT_FOOTER else NAVY_TEXT_FOOTER
+
+        views.setTextColor(R.id.widget_schedule_title, primary)
+        views.setInt(
+            R.id.widget_queue_pill,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_chip_bg_light else R.drawable.widget_chip_bg,
+        )
+        views.setTextColor(R.id.widget_queue_pill, primary)
+        views.setInt(
+            R.id.widget_refresh,
+            "setBackgroundResource",
+            if (light) R.drawable.widget_refresh_bg_light else R.drawable.widget_refresh_bg,
+        )
+        views.setInt(
+            R.id.widget_refresh,
+            "setColorFilter",
+            if (light) LIGHT_TEXT_SECONDARY else NAVY_TEXT_PRIMARY,
+        )
+        views.setTextColor(R.id.widget_schedule_date, secondary)
+
+        val summaryBg = if (light) R.drawable.widget_summary_bg_light else R.drawable.widget_summary_bg
+        views.setInt(R.id.widget_summary_light_card, "setBackgroundResource", summaryBg)
+        views.setInt(R.id.widget_summary_off_card, "setBackgroundResource", summaryBg)
+        views.setInt(R.id.widget_summary_probably_card, "setBackgroundResource", summaryBg)
+        views.setTextColor(R.id.widget_summary_light_label, secondary)
+        views.setTextColor(R.id.widget_summary_off_label, secondary)
+        views.setTextColor(R.id.widget_summary_probably_label, secondary)
+        views.setTextColor(
+            R.id.widget_summary_light_value,
+            if (light) LIGHT_SUMMARY_ON else NAVY_SUMMARY_ON,
+        )
+        views.setTextColor(
+            R.id.widget_summary_off_value,
+            if (light) LIGHT_SUMMARY_OFF else NAVY_SUMMARY_OFF,
+        )
+        views.setTextColor(
+            R.id.widget_summary_probably_value,
+            if (light) LIGHT_SUMMARY_PROBABLY else NAVY_SUMMARY_PROBABLY,
+        )
+
+        views.setTextColor(R.id.widget_legend_on, secondary)
+        views.setTextColor(R.id.widget_legend_probably, secondary)
+        views.setTextColor(R.id.widget_legend_off, secondary)
+
+        views.setTextColor(R.id.widget_empty_title, primary)
+        views.setTextColor(R.id.widget_empty_text, secondary)
+
+        views.setTextColor(R.id.widget_schedule_updated, footer)
+        views.setTextColor(R.id.widget_schedule_kyiv, footer)
+    }
+
+    /**
+     * Accent bar: hidden for navy (and the clean light theme), visible and
+     * tinted with the profile colour for the "accent" colour scheme.
+     */
+    private fun applyAccentLine(views: RemoteViews, state: WidgetState) {
+        if (state.config.isAccent) {
+            views.setViewVisibility(R.id.widget_accent_line, View.VISIBLE)
+            views.setInt(R.id.widget_accent_line, "setColorFilter", state.accentArgb)
+        } else {
+            views.setViewVisibility(R.id.widget_accent_line, View.GONE)
+        }
+    }
+
+    private fun headerText(state: WidgetState): String =
+        state.headerLabel.ifBlank { state.queueName }
+
     // -----------------------------------------------------------------------
     // Resources & intents
     // -----------------------------------------------------------------------
@@ -233,25 +441,42 @@ internal object WidgetRenderer {
         StatusCategory.OFF -> R.drawable.widget_ic_power_navy
     }
 
-    private fun openAppIntent(context: Context): Intent =
+    private fun openAppIntent(context: Context, profileId: String): Intent =
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .apply {
+                if (profileId.isNotBlank()) {
+                    putExtra(EnergyNotifications.EXTRA_PROFILE_ID, profileId)
+                }
+            }
 
-    private fun openAppPendingIntent(context: Context, requestCode: Int): PendingIntent =
+    /**
+     * Base request codes are closer than [REQUEST_CODE_STRIDE], so scaling the
+     * widget id keeps every per-widget PendingIntent request code distinct.
+     */
+    private fun widgetRequestCode(base: Int, appWidgetId: Int): Int =
+        base + appWidgetId * REQUEST_CODE_STRIDE
+
+    private fun openAppPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        profileId: String,
+    ): PendingIntent =
         PendingIntent.getActivity(
             context,
-            requestCode,
-            openAppIntent(context),
+            widgetRequestCode(requestCode, appWidgetId),
+            openAppIntent(context, profileId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun refreshPendingIntent(context: Context, requestCode: Int): PendingIntent {
+    private fun refreshPendingIntent(context: Context, requestCode: Int, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, WidgetRefreshReceiver::class.java)
             .setAction(WidgetRefreshReceiver.ACTION_REFRESH)
             .setPackage(context.packageName)
         return PendingIntent.getBroadcast(
             context,
-            requestCode,
+            widgetRequestCode(requestCode, appWidgetId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -262,21 +487,28 @@ internal object WidgetRenderer {
      * fill-in intent, so it must be mutable on Android 12+; the intent itself is
      * explicit (MainActivity) and the fill-in intent is empty.
      */
-    private fun gridTemplatePendingIntent(context: Context): PendingIntent =
+    private fun gridTemplatePendingIntent(
+        context: Context,
+        appWidgetId: Int,
+        profileId: String,
+    ): PendingIntent =
         PendingIntent.getActivity(
             context,
-            REQ_SCHEDULE_GRID,
-            openAppIntent(context),
+            widgetRequestCode(REQ_SCHEDULE_GRID, appWidgetId),
+            openAppIntent(context, profileId),
             PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
         )
 
     /**
      * Unique adapter intent per widget instance and per update generation, so the
      * launcher binds a distinct factory and reloads the grid on every update.
+     * The monotonic elapsedRealtimeNanos component keeps the URI unique even
+     * after a process restart resets [gridGeneration] to zero.
      */
     private fun gridAdapterIntent(context: Context, appWidgetId: Int, gridGeneration: Long): Intent =
         Intent(context, ScheduleWidgetService::class.java).apply {
+            val token = "${gridGeneration}_${SystemClock.elapsedRealtimeNanos()}"
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            data = "energywidget://schedule/$appWidgetId/$gridGeneration".toUri()
+            data = "energywidget://schedule/$appWidgetId/$token".toUri()
         }
 }

@@ -62,7 +62,7 @@ class EnergyRepository(private val cacheDir: String) {
     fun version(): String = try {
         RustBridge.nativeVersion()
     } catch (_: Throwable) {
-        "1.0.0"
+        "1.1.0"
     }
 
     private inline fun guardedEnvelope(operation: String, block: () -> Envelope): Envelope {
