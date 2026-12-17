@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One half-hour cell of the schedule grid: coloured plate, optional "now" ring, status glyph. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_cell_root"
+    android:layout_width="match_parent"
+    android:layout_height="20dp">
+
+    <ImageView
+        android:id="@+id/widget_cell_plate"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_cell_on" />
+
+    <ImageView
+        android:id="@+id/widget_cell_now"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_cell_now_ring"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_cell_icon"
+        android:layout_width="11dp"
+        android:layout_height="11dp"
+        android:layout_gravity="center"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_ic_lightbulb_green" />
+</FrameLayout>

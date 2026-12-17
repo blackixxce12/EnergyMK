@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- The app intentionally ships only ARM ABIs (arm64-v8a + armeabi-v7a):
+         the Rust core is not built for x86/x86_64. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+
+    <!-- Adaptive-icon XML must stay in mipmap-anydpi-v26; Lint's suggestion to
+         merge it into mipmap-anydpi breaks AAPT resource linking. -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="src/main/res/mipmap-anydpi-v26" />
+    </issue>
+</lint>

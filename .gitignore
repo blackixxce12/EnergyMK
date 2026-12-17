@@ -1,0 +1,30 @@
+# Gradle / IDE / local machine files
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+/local.properties
+/captures/
+build/
+/app/build/
+
+# Native build outputs
+.externalNativeBuild/
+.cxx/
+/rust/energy-core/target/
+
+# Release signing material and built artifacts (never commit anywhere)
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore/
+keystore.properties
+/dist/
+*.apk
+*.aab
+*.idsig
+
+# Internal research, review notes and device-test artifacts
+/docs/

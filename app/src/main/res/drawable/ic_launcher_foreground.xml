@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- subtle energy ring inside the adaptive-icon safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,25 A29,29 0 1,1 53.9,25 Z"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="2.2" />
+    <!-- lightning bolt -->
+    <path
+        android:fillColor="#FFD166"
+        android:pathData="M60.5,22 L36.5,57.5 L51.2,57.5 L45.5,86 L73.5,47.5 L57.3,47.5 Z" />
+    <!-- spark -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,29 A2.6,2.6 0 1,1 70.9,29 Z" />
+</vector>
