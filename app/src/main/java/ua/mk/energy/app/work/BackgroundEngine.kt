@@ -58,6 +58,7 @@ object BackgroundEngine {
 
     private const val FRESH_CACHE_WINDOW_MS = 5 * 60 * 1000L
     private const val FOREGROUND_REFRESH_AGE_MS = 10 * 60 * 1000L
+    private const val FOREGROUND_WIDGET_REFRESH_MS = 25 * 1000L
     private const val MAX_CLOCK_SKEW_MS = 5 * 60 * 1000L
     private const val RUNTIME_PREFS = "energy_bg_runtime"
     private const val KEY_LAST_SLOT = "last_slot_key"
@@ -65,6 +66,10 @@ object BackgroundEngine {
 
     @Volatile
     private var lastForegroundDispatch: ForegroundDispatchKey? = null
+
+    /** Last time foreground ticks refreshed widgets (minutes-left/progress change intra-slot). */
+    @Volatile
+    private var lastForegroundWidgetRefreshMs: Long = 0L
 
     /**
      * Refreshes the schedule when needed (or always with [force]) and runs the
@@ -364,6 +369,7 @@ object BackgroundEngine {
         }
         if (prefs.backgroundMode != BackgroundModes.FOREGROUND) {
             lastForegroundDispatch = null
+            lastForegroundWidgetRefreshMs = 0L
             return MonitorSnapshot("", shouldContinue = false)
         }
 
@@ -427,10 +433,14 @@ object BackgroundEngine {
                     notificationsEnabled = prefs.notificationsEnabled,
                     mode = prefs.backgroundMode,
                 )
+                // refreshAndEvaluate already refreshed widgets and re-planned alerts.
+                lastForegroundWidgetRefreshMs = System.currentTimeMillis()
             }
         } else {
-            // Fresh cache: always evaluate warning windows, but skip redundant
-            // widget rebinds and WorkManager alert planning when state is unchanged.
+            // Fresh cache: always evaluate warning windows; skip redundant
+            // WorkManager alert planning when state is unchanged, but keep
+            // refreshing time-dependent widgets (minutes left / slot progress)
+            // on each ~30 s tick even while the slot key is unchanged.
             val cached = data
             if (prefs.notificationsEnabled && cached != null) {
                 try {
@@ -450,14 +460,8 @@ object BackgroundEngine {
                 notificationsEnabled = prefs.notificationsEnabled,
                 mode = prefs.backgroundMode,
             )
-            if (dispatchKey != lastForegroundDispatch) {
-                try {
-                    WidgetUpdater.updateAllNow(app)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    // Widget refresh is best effort.
-                }
+            val stateChanged = dispatchKey != lastForegroundDispatch
+            if (stateChanged) {
                 try {
                     BackgroundWork.afterEvaluation(app, prefs, cached, nowMs)
                 } catch (ce: CancellationException) {
@@ -466,6 +470,20 @@ object BackgroundEngine {
                     // Scheduling the next alert is best effort.
                 }
                 lastForegroundDispatch = dispatchKey
+            }
+            val widgetDue = stateChanged ||
+                lastForegroundWidgetRefreshMs == 0L ||
+                nowMs < lastForegroundWidgetRefreshMs ||
+                nowMs - lastForegroundWidgetRefreshMs >= FOREGROUND_WIDGET_REFRESH_MS
+            if (widgetDue) {
+                try {
+                    WidgetUpdater.updateAllNow(app)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Widget refresh is best effort.
+                }
+                lastForegroundWidgetRefreshMs = nowMs
             }
         }
 

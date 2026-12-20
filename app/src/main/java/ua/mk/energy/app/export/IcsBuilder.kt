@@ -208,7 +208,29 @@ private const val MAX_UID_CLEANED_LENGTH = 180
 private val ISO_DATE_TOKEN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
 private fun isUidSafeChar(ch: Char): Boolean =
-    (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '.' || ch == '_'
+    (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') ||
+        ch == '.' || ch == '_' || ch == '-'
+
+/**
+ * A canonical part contains only ASCII word characters plus single, non-edge
+ * hyphens. This keeps 1.1.0-compatible UIDs for UUID profile ids (hyphenated)
+ * while still rejecting keys that the legacy separator collapse would make
+ * ambiguous (`a--b` vs `a-b`, punctuation, non-ASCII, pipes, ...).
+ */
+private fun isCanonicalUidPart(part: String): Boolean {
+    if (part.isEmpty()) return false
+    var previousDash = false
+    for ((index, ch) in part.withIndex()) {
+        if (ch == '-') {
+            if (index == 0 || index == part.lastIndex || previousDash) return false
+            previousDash = true
+        } else {
+            if (!isUidSafeChar(ch)) return false
+            previousDash = false
+        }
+    }
+    return true
+}
 
 private fun isSimpleReadableKey(key: String): Boolean {
     if (key.isEmpty()) return false
@@ -217,21 +239,22 @@ private fun isSimpleReadableKey(key: String): Boolean {
         parts.size == 5 && parts[0] == KIND_OUTAGE -> 2
         parts.size == 4 && parts[0] == KIND_RESTORE -> 2
         parts.size == 5 && parts[0] == KIND_CHANGE -> 3
-        else -> -1
+        else -> return false
     }
     for (index in parts.indices) {
         val part = parts[index]
         if (part.isEmpty()) return false
         if (index == dateIndex && ISO_DATE_TOKEN.matches(part)) continue
-        if (!part.all(::isUidSafeChar)) return false
+        if (!isCanonicalUidPart(part)) return false
     }
     return true
 }
 
 /**
- * Builds a stable, ASCII-only UID from an event key. Keeps the readable format
- * for canonical ASCII keys and appends a SHA-256 suffix whenever [key] contains
- * non-safe characters, consecutive/edge separators, or exceeds the length cap.
+ * Builds a stable, ASCII-only UID from an event key. Keeps the legacy 1.1.0
+ * readable format for canonical ASCII keys (including UUID profile ids) and
+ * appends a SHA-256 suffix whenever [key] contains non-safe characters,
+ * consecutive/edge separators, or exceeds the length cap.
  */
 fun eventUid(key: String): String {
     val sb = StringBuilder(key.length)

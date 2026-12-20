@@ -36,6 +36,7 @@ import ua.mk.energy.app.core.NotificationRules
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
+import ua.mk.energy.app.core.kyivSlotDelayMs
 import ua.mk.energy.app.core.kyivSlotInstantMs
 import ua.mk.energy.app.core.mergedOffRuns
 import ua.mk.energy.app.core.statusCategory
@@ -754,14 +755,7 @@ object EnergyNotifications {
             StatusCategory.OFF -> s.heroNextOff
         }
         val millis = try {
-            val date = LocalDate.parse(now.date)
-            var nextZdt = date
-                .atTime(nextIndex / 2, (nextIndex % 2) * 30)
-                .atZone(KyivTime.zone)
-            if (nextZdt.toInstant().toEpochMilli() < now.epochMs) {
-                nextZdt = nextZdt.withLaterOffsetAtOverlap()
-            }
-            (nextZdt.toInstant().toEpochMilli() - now.epochMs).coerceAtLeast(0L)
+            kyivSlotDelayMs(now.date, nextIndex, now.epochMs)
         } catch (_: Throwable) {
             val remainingSeconds =
                 (nextIndex - slotIndex) * (Statuses.SLOT_MINUTES * 60L) - now.secondsIntoSlot

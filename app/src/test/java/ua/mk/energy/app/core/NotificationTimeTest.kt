@@ -60,6 +60,19 @@ class NotificationTimeTest {
         assertEquals(instant("2026-12-17T21:30:00Z"), kyivSlotInstantMs("2026-12-17", 47, kyiv))
     }
 
+    @Test
+    fun kyivSlotDelayMs_usesLaterOccurrenceDuringAutumnOverlap() {
+        val date = "2026-10-25"
+        // 03:15 EET is the second pass through the repeated 03:00-03:59 hour.
+        val now = instant("2026-10-25T01:15:00Z")
+        // Slot 7 (03:30 wall time) nominally resolves to 00:30Z (EEST) and is
+        // already in the past; the later EET occurrence is 01:30Z -> 15 minutes.
+        assertEquals(15 * 60_000L, kyivSlotDelayMs(date, 7, now, kyiv))
+        // Before the overlap the ordinary (earlier) occurrence is used.
+        val before = instant("2026-10-24T23:00:00Z") // 02:00 EEST
+        assertEquals(30 * 60_000L, kyivSlotDelayMs(date, 5, before, kyiv))
+    }
+
     // -----------------------------------------------------------------------
     // mergedOffRuns: cross-midnight merging
     // -----------------------------------------------------------------------

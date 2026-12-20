@@ -5,12 +5,14 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -416,10 +418,17 @@ object BackgroundWork {
     ) {
         try {
             val appContext = context.applicationContext ?: context
-            val request = OneTimeWorkRequestBuilder<BackgroundRefreshWorker>()
+            val builder = OneTimeWorkRequestBuilder<BackgroundRefreshWorker>()
                 .setInputData(workDataOf(KEY_FORCE to true))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Exact-alarm and manual refreshes are time-sensitive; run them as
+                // expedited jobs on Android 12+ (falling back to regular work when
+                // the expedited quota is exhausted). Below API 31 no foreground
+                // service type is declared for WorkManager expedited fallback.
+                builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            }
+            val request = builder.build()
             val operation = WorkManager.getInstance(appContext)
                 .enqueueUniqueWork(UNIQUE_IMMEDIATE, ExistingWorkPolicy.REPLACE, request)
             awaitOperation(operation, timeoutMs)

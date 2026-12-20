@@ -26,6 +26,33 @@ fun kyivSlotInstantMs(
 }
 
 /**
+ * Milliseconds from [nowEpochMs] until the start of [slotIndex] on [dateIso].
+ *
+ * During the autumn DST overlap the same wall-clock time occurs twice; if the
+ * default (earlier) resolution is already in the past, the later occurrence is
+ * selected so a countdown is never truncated to zero during the repeated hour.
+ */
+fun kyivSlotDelayMs(
+    dateIso: String,
+    slotIndex: Int,
+    nowEpochMs: Long,
+    zone: ZoneId = KyivTime.zone,
+): Long {
+    val nominal = kyivSlotInstantMs(dateIso, slotIndex, zone)
+    val target = if (nominal < nowEpochMs) {
+        LocalDate.parse(dateIso)
+            .atTime(slotIndex / 2, (slotIndex % 2) * 30)
+            .atZone(zone)
+            .withLaterOffsetAtOverlap()
+            .toInstant()
+            .toEpochMilli()
+    } else {
+        nominal
+    }
+    return (target - nowEpochMs).coerceAtLeast(0L)
+}
+
+/**
  * One maximal confirmed-OFF run merged across consecutive published calendar
  * days. [endSlot] is exclusive on [endDate] (0..[Statuses.SLOT_COUNT]).
  */

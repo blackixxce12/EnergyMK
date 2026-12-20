@@ -3,6 +3,7 @@
 package ua.mk.energy.app.widget
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -112,7 +113,9 @@ class WidgetConfigActivity : ComponentActivity() {
         } catch (_: RuntimeException) {
             AppWidgetManager.INVALID_APPWIDGET_ID
         }
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID || !isOwnedWidget(widgetId)) {
+            // Exported configuration entry point: only accept concrete widgets
+            // hosted by our own providers, never arbitrary/foreign widget ids.
             setResult(RESULT_CANCELED)
             finish()
             return
@@ -134,10 +137,20 @@ class WidgetConfigActivity : ComponentActivity() {
         }
     }
 
+    private fun isOwnedWidget(widgetId: Int): Boolean = try {
+        val provider = AppWidgetManager.getInstance(applicationContext)
+            .getAppWidgetInfo(widgetId)
+            ?.provider
+        provider == ComponentName(this, StatusWidgetProvider::class.java) ||
+            provider == ComponentName(this, ScheduleWidgetProvider::class.java)
+    } catch (_: Throwable) {
+        false
+    }
+
     private fun saveAndFinish(config: WidgetConfig) {
         if (saving) return
         val id = appWidgetId
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || !isOwnedWidget(id)) {
             setResult(RESULT_CANCELED)
             finish()
             return

@@ -521,7 +521,10 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     /** Called when the app returns to the foreground. */
     fun onAppResumed() {
         onClockTick()
-        BackgroundWork.scheduleNextAlert(app)
+        // Reconcile the background mode as well as alert planning: returning to
+        // the app is the reliable moment to retry a foreground service whose
+        // background start was blocked earlier (e.g. Android 12+ FGS limits).
+        BackgroundWork.syncMode(app)
         reloadDiagnostics()
         reloadNotificationHistory()
         reloadHistoryIfNeeded()
@@ -733,7 +736,10 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 prefsWriteMutex.withLock {
                     val latest = preferencesStore.flow.first()
-                    val latestData = _dataState.value.data ?: data
+                    // Resolve against the snapshot this reconciliation was computed
+                    // for; _dataState is updated only after this call returns, so
+                    // reading it here would see the previous snapshot.
+                    val latestData = data
                     // Re-derive from the latest persisted selection: a resolution
                     // captured before preferences loaded must not overwrite it.
                     val (latestName, latestId) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)

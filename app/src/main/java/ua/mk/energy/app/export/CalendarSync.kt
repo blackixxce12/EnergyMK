@@ -10,6 +10,7 @@ import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import java.security.MessageDigest
+import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -312,6 +313,26 @@ object CalendarSyncStore {
     private const val KEY_LAST_ERROR_CODE = "last_error_code"
     private const val KEY_LAST_STATUSES = "last_statuses"
     private const val KEY_CHANGE_MARKERS = "last_change_markers"
+    private const val KEY_LEGACY_MIGRATED = "legacy_null_package_migrated"
+
+    /**
+     * True once a successful sync has claimed/updated/deleted legacy 1.1.0
+     * events (`CUSTOM_APP_PACKAGE = NULL`). After this point null-package rows
+     * are treated as foreign even if their `CUSTOM_APP_URI` shares our prefix.
+     */
+    fun isLegacyMigrationDone(context: Context): Boolean = try {
+        prefs(context).getBoolean(KEY_LEGACY_MIGRATED, false)
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun markLegacyMigrationDone(context: Context) {
+        try {
+            prefs(context).edit(commit = true) { putBoolean(KEY_LEGACY_MIGRATED, true) }
+        } catch (_: Throwable) {
+            // A failed marker write only means the migration window stays open.
+        }
+    }
 
     @Volatile
     private var syncingFlag: Boolean = false
@@ -431,8 +452,51 @@ object CalendarSyncManager {
     const val ERROR_NO_CALENDAR = "no_calendar"
     const val ERROR_FAILED = "failed"
 
+    private const val LEGACY_EVENT_URI_PREFIX = "energymk://event/"
+
     val EVENT_URI_PREFIX: String =
-        if (BuildConfig.DEBUG) "energymk-debug://event/" else "energymk://event/"
+        if (BuildConfig.DEBUG) "energymk-debug://event/" else LEGACY_EVENT_URI_PREFIX
+
+    private val ISO_DATE_KEY = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+    /**
+     * Structural validation for legacy 1.1.0 event keys before a null-package
+     * row is treated as ours during the one-time migration window.
+     */
+    internal fun isValidEventKey(key: String): Boolean {
+        val parts = key.split('|')
+        fun validDate(part: String): Boolean =
+            ISO_DATE_KEY.matches(part) && runCatching { LocalDate.parse(part) }.isSuccess
+        fun validSlot(part: String, range: IntRange): Boolean =
+            part.toIntOrNull()?.let { it in range } == true
+        return when {
+            parts.size == 5 && parts[0] == KIND_OUTAGE -> {
+                val start = parts[3].toIntOrNull()
+                val end = parts[4].toIntOrNull()
+                parts[1].isNotBlank() && validDate(parts[2]) &&
+                    start != null && start in 0 until Statuses.SLOT_COUNT &&
+                    end != null && end in 1..Statuses.SLOT_COUNT && end > start
+            }
+            parts.size == 4 && parts[0] == KIND_RESTORE ->
+                parts[1].isNotBlank() && validDate(parts[2]) &&
+                    validSlot(parts[3], 1..Statuses.SLOT_COUNT)
+            parts.size == 5 && parts[0] == KIND_CHANGE ->
+                parts[1].isNotBlank() && parts[2].toLongOrNull() != null &&
+                    validDate(parts[3]) && isValidChangeToken(parts[4])
+            else -> false
+        }
+    }
+
+    private fun isValidChangeToken(token: String): Boolean =
+        token.toLongOrNull() != null ||
+            (token.length == 12 && token.all { it in '0'..'9' || it in 'a'..'f' })
+
+    private fun keyForOwnedUri(uri: String, legacyMigration: Boolean): String? = when {
+        uri.startsWith(EVENT_URI_PREFIX) -> uri.substring(EVENT_URI_PREFIX.length)
+        legacyMigration && uri.startsWith(LEGACY_EVENT_URI_PREFIX) ->
+            uri.substring(LEGACY_EVENT_URI_PREFIX.length)
+        else -> null
+    }
 
     /** Serializes every calendar sync pass (manual, auto and legacy callers). */
     private val syncMutex = Mutex()
@@ -530,7 +594,14 @@ object CalendarSyncManager {
                 historyByQueue = historyByQueue,
                 markers = mergedMarkers,
             )
-            val plan = reconcile(resolver, calendar.id, desired, context.packageName)
+            val legacyMigration = !CalendarSyncStore.isLegacyMigrationDone(context)
+            val plan = reconcile(
+                resolver = resolver,
+                calendarId = calendar.id,
+                desired = desired,
+                packageName = context.packageName,
+                legacyMigration = legacyMigration,
+            )
             if (plan.failedWrites > 0) {
                 CalendarSyncStore.saveError(context, ERROR_FAILED)
                 return CalendarSyncResult(
@@ -555,6 +626,9 @@ object CalendarSyncManager {
                 statuses = statuses,
                 markers = mergedMarkers,
             )
+            if (legacyMigration) {
+                CalendarSyncStore.markLegacyMigrationDone(context)
+            }
             return CalendarSyncResult(
                 ok = true,
                 inserted = plan.inserted,
@@ -675,12 +749,15 @@ object CalendarSyncManager {
         return null
     }
 
-    private fun ownershipFilter(packageName: String): Pair<String, Array<String>> =
-        if (BuildConfig.DEBUG) {
-            "${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?" to arrayOf(packageName)
-        } else {
+    private fun ownershipFilter(
+        packageName: String,
+        legacyMigration: Boolean,
+    ): Pair<String, Array<String>> =
+        if (legacyMigration) {
             "(${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ? OR " +
                 "${CalendarContract.Events.CUSTOM_APP_PACKAGE} IS NULL)" to arrayOf(packageName)
+        } else {
+            "${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?" to arrayOf(packageName)
         }
 
     private fun eventValues(calendarId: Long, event: CalendarEvent, packageName: String): ContentValues {
@@ -725,25 +802,39 @@ object CalendarSyncManager {
     }
 
     /**
-     * Deletes app-owned events (`CUSTOM_APP_URI` starting with [EVENT_URI_PREFIX])
-     * that live in any calendar other than [calendarId], e.g. leftovers after the
-     * chosen writable calendar changed. Returns the number of rows deleted.
+     * Deletes app-owned events (`CUSTOM_APP_URI` matching the current prefix,
+     * or the legacy 1.1.0 prefix during the one-time migration) that live in
+     * any calendar other than [calendarId], e.g. leftovers after the chosen
+     * writable calendar changed. Null-package legacy rows are only claimed when
+     * their key has Energy MK's canonical structure. Returns rows deleted.
      * Never throws: cleanup failures are skipped row by row.
      */
     private fun deleteForeignAppEvents(
         resolver: ContentResolver,
         calendarId: Long,
         packageName: String,
+        legacyMigration: Boolean,
     ): Int {
         val projection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.CALENDAR_ID,
             CalendarContract.Events.CUSTOM_APP_URI,
+            CalendarContract.Events.CUSTOM_APP_PACKAGE,
         )
-        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName)
-        val selection = "${CalendarContract.Events.CUSTOM_APP_URI} LIKE ? AND " +
-            "${CalendarContract.Events.DELETED} = 0 AND $ownershipClause"
-        val selectionArgs = arrayOf("$EVENT_URI_PREFIX%", *ownershipArgs)
+        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName, legacyMigration)
+        val includeLegacyPrefix = legacyMigration && EVENT_URI_PREFIX != LEGACY_EVENT_URI_PREFIX
+        val uriClause: String
+        val uriArgs: Array<String>
+        if (includeLegacyPrefix) {
+            uriClause = "(${CalendarContract.Events.CUSTOM_APP_URI} LIKE ? OR " +
+                "${CalendarContract.Events.CUSTOM_APP_URI} LIKE ?)"
+            uriArgs = arrayOf("$EVENT_URI_PREFIX%", "$LEGACY_EVENT_URI_PREFIX%")
+        } else {
+            uriClause = "${CalendarContract.Events.CUSTOM_APP_URI} LIKE ?"
+            uriArgs = arrayOf("$EVENT_URI_PREFIX%")
+        }
+        val selection = "$uriClause AND ${CalendarContract.Events.DELETED} = 0 AND $ownershipClause"
+        val selectionArgs = arrayOf(*uriArgs, *ownershipArgs)
         val ids = ArrayList<Long>()
         try {
             resolver.query(
@@ -756,10 +847,14 @@ object CalendarSyncManager {
                 val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
                 val calendarIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CALENDAR_ID)
                 val uriIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CUSTOM_APP_URI)
+                val pkgIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CUSTOM_APP_PACKAGE)
                 while (cursor.moveToNext()) {
                     if (cursor.isNull(uriIdx)) continue
                     val uri = cursor.getString(uriIdx) ?: continue
-                    if (!uri.startsWith(EVENT_URI_PREFIX)) continue
+                    val key = keyForOwnedUri(uri, legacyMigration) ?: continue
+                    if (key.isEmpty()) continue
+                    val pkg = if (cursor.isNull(pkgIdx)) null else cursor.getString(pkgIdx)
+                    if (pkg == null && !isValidEventKey(key)) continue
                     val ownerCalendarId = if (cursor.isNull(calendarIdx)) -1L else cursor.getLong(calendarIdx)
                     if (ownerCalendarId != calendarId) {
                         ids += cursor.getLong(idIdx)
@@ -790,6 +885,7 @@ object CalendarSyncManager {
         calendarId: Long,
         desired: List<CalendarEvent>,
         packageName: String,
+        legacyMigration: Boolean,
     ): ReconcilePlan {
         val projection = arrayOf(
             CalendarContract.Events._ID,
@@ -801,7 +897,7 @@ object CalendarSyncManager {
             CalendarContract.Events.CUSTOM_APP_URI,
             CalendarContract.Events.CUSTOM_APP_PACKAGE,
         )
-        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName)
+        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName, legacyMigration)
         val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND " +
             "${CalendarContract.Events.DELETED} = 0 AND $ownershipClause"
         val existing = HashMap<String, ExistingEventRow>()
@@ -823,9 +919,13 @@ object CalendarSyncManager {
             val pkgIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CUSTOM_APP_PACKAGE)
             while (cursor.moveToNext()) {
                 val uri = if (cursor.isNull(uriIdx)) null else cursor.getString(uriIdx)
-                if (uri == null || !uri.startsWith(EVENT_URI_PREFIX)) continue
-                val key = uri.substring(EVENT_URI_PREFIX.length)
+                if (uri == null) continue
+                val key = keyForOwnedUri(uri, legacyMigration) ?: continue
                 if (key.isEmpty()) continue
+                val pkg = if (cursor.isNull(pkgIdx)) null else cursor.getString(pkgIdx)
+                // During the migration window the ownership clause also matches
+                // null-package rows; only claim those with a canonical Energy MK key.
+                if (pkg == null && !isValidEventKey(key)) continue
                 val row = ExistingEventRow(
                     id = cursor.getLong(idIdx),
                     title = cursor.getString(titleIdx).orEmpty(),
@@ -838,7 +938,7 @@ object CalendarSyncManager {
                         cursor.getInt(availIdx)
                     },
                     customAppUri = uri,
-                    customAppPackage = if (cursor.isNull(pkgIdx)) null else cursor.getString(pkgIdx),
+                    customAppPackage = pkg,
                 )
                 if (key in existing) duplicateIds += row.id else existing[key] = row
             }
@@ -869,22 +969,32 @@ object CalendarSyncManager {
             }
         }
 
-        val foreignDeleted = if (failedWrites == 0) {
+        var foreignDeleted = 0
+        if (failedWrites == 0) {
             val deleteIds = ArrayList<Long>(duplicateIds)
             for ((key, row) in existing) {
                 if (key !in desiredKeys) deleteIds += row.id
             }
             for (id in deleteIds.distinct()) {
-                val rows = resolver.delete(
-                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
-                    null,
-                    null,
-                )
-                if (rows > 0) deleted++
+                try {
+                    val rows = resolver.delete(
+                        ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                        null,
+                        null,
+                    )
+                    if (rows > 0) deleted++ else failedWrites++
+                } catch (_: Throwable) {
+                    failedWrites++
+                }
             }
-            deleteForeignAppEvents(resolver, calendarId, packageName)
-        } else {
-            0
+            if (failedWrites == 0) {
+                foreignDeleted = deleteForeignAppEvents(
+                    resolver = resolver,
+                    calendarId = calendarId,
+                    packageName = packageName,
+                    legacyMigration = legacyMigration,
+                )
+            }
         }
         return ReconcilePlan(
             inserted = inserted,

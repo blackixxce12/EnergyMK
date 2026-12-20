@@ -1438,6 +1438,65 @@ class ExportCalendarTest {
     }
 
     @Test
+    fun eventUid_preservesLegacyUidForUuidProfileIds() {
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        assertEquals(
+            "energymk-outage-$uuid-$D1-4-7@energymk.local",
+            eventUid(outageEventKey(uuid, D1, 4, 7)),
+        )
+        assertEquals(
+            "energymk-restore-$uuid-$D1-7@energymk.local",
+            eventUid(restoreEventKey(uuid, D1, 7)),
+        )
+        assertEquals(
+            "energymk-change-$uuid-6-$D1-2@energymk.local",
+            eventUid(changeEventKey(uuid, Q6, D1, 2)),
+        )
+    }
+
+    @Test
+    fun calendarSync_validatesLegacyEventKeys() {
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        assertTrue(CalendarSyncManager.isValidEventKey(outageEventKey(uuid, D1, 4, 7)))
+        assertTrue(CalendarSyncManager.isValidEventKey(restoreEventKey(uuid, D1, 7)))
+        assertTrue(CalendarSyncManager.isValidEventKey(changeEventKey(uuid, Q6, D1, 2)))
+        assertTrue(
+            CalendarSyncManager.isValidEventKey(
+                "change|$uuid|$Q6|$D1|abcdef123456",
+            ),
+        )
+        assertFalse(CalendarSyncManager.isValidEventKey(""))
+        assertFalse(CalendarSyncManager.isValidEventKey("outage|home|$D1|7|4"))
+        assertFalse(CalendarSyncManager.isValidEventKey("outage|home|not-a-date|4|7"))
+        assertFalse(CalendarSyncManager.isValidEventKey("outage|home|$D1|4"))
+        assertFalse(CalendarSyncManager.isValidEventKey("change|home|not-a-queue|$D1|2"))
+        assertFalse(CalendarSyncManager.isValidEventKey("change|home|$Q6|$D1|zzzzzzzzzzzz"))
+        assertFalse(CalendarSyncManager.isValidEventKey("foreign|home|$D1|4|7"))
+    }
+
+    @Test
+    fun backup_parse_truncatesWithoutSplittingSurrogatePairs() {
+        val emoji = "\uD83D\uDE00"
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "profiles": [{"id": "home", "name": "Home", "queueName": "6.2", "queueId": 6}],
+              "compareQueues": ["${"Q".repeat(31) + emoji + "x"}", "3.1"],
+              "recentAddresses": [
+                {"label": "${"L".repeat(159) + emoji + "x"}", "queueName": "6.2", "queueId": 6}
+              ]
+            }
+        """.trimIndent()
+        val parsed = BackupManager.parse(raw)!!
+        val queue = parsed.compareQueues[0]
+        val label = parsed.recentAddresses[0].label
+        assertEquals(31, queue.length)
+        assertEquals(159, label.length)
+        assertFalse(Character.isHighSurrogate(queue.last()))
+        assertFalse(Character.isHighSurrogate(label.last()))
+    }
+
+    @Test
     fun eventUid_preventsCollisionsForNonAsciiPunctuationAndSeparators() {
         assertEquals(
             "energymk-outage-home-2026-12-17-4-7@energymk.local",

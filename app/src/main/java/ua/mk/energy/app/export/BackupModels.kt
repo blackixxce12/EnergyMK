@@ -10,6 +10,7 @@ import ua.mk.energy.app.core.AddressProfile
 import ua.mk.energy.app.core.AppJson
 import ua.mk.energy.app.core.BackgroundModes
 import ua.mk.energy.app.core.RecentAddress
+import ua.mk.energy.app.core.truncateUtf16Safe
 import ua.mk.energy.app.data.UserPrefs
 import ua.mk.energy.app.i18n.AppLanguage
 
@@ -175,11 +176,12 @@ object BackupManager {
         .distinctBy { Triple(it.label, it.queueName, it.queueId) }
         .take(MAX_RECENT_ADDRESSES)
 
-    private fun sanitizeText(value: String, maxLength: Int): String = value
-        .filter { ch -> ch.code >= 0x20 && ch.code != 0x7F }
-        .trim()
-        .take(maxLength)
-        .trimEnd()
+    private fun sanitizeText(value: String, maxLength: Int): String = truncateUtf16Safe(
+        value
+            .filter { ch -> ch.code >= 0x20 && ch.code != 0x7F }
+            .trim(),
+        maxLength,
+    ).trimEnd()
 
     private fun sanitizeTimestamp(ms: Long): Long =
         if (ms in 0L..MAX_REASONABLE_EPOCH_MS) ms else 0L

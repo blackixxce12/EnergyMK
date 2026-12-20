@@ -66,7 +66,7 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
-import ua.mk.energy.app.core.kyivSlotInstantMs
+import ua.mk.energy.app.core.kyivSlotDelayMs
 import ua.mk.energy.app.core.queueById
 import ua.mk.energy.app.core.queueTypeLabel
 import ua.mk.energy.app.core.statusCategory
@@ -814,7 +814,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
     val nextText = if (nextIndex == null) {
         s.heroNoChange
     } else {
-        val millis = (kyivSlotInstantMs(now.date, nextIndex) - now.epochMs).coerceAtLeast(0L)
+        val millis = kyivSlotDelayMs(now.date, nextIndex, now.epochMs)
         val nextTime = data.timeSeries.getOrNull(nextIndex)?.start ?: KyivTime.formatMinutesOfDay(nextIndex * 30)
         val nextLabel = when (statusCategory(statuses.getOrNull(nextIndex) ?: Statuses.ON)) {
             StatusCategory.ON -> s.heroNextOn

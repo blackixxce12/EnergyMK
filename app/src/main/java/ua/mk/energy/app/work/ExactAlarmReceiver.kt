@@ -21,8 +21,10 @@ import ua.mk.energy.app.notifications.EnergyNotifications
  *
  * When the alarm is expected and exact-alarm access is still granted, hands
  * the network refresh off to WorkManager immediately, runs a fast cache-only
- * warning check so the current warning is marked before re-arming, and plans
- * the next boundary/warning alarm. Otherwise reconciles background modes.
+ * transition + warning evaluation so boundary alerts are delivered right at
+ * the alarm even under Doze, and reconciles/re-arms the background mode.
+ * Any exact alarm in Foreground mode is treated as the expected fallback even
+ * after a process restart (the start-blocked flag is process-local).
  * Always finishes the goAsync() result once within the broadcast deadline.
  */
 class ExactAlarmReceiver : BroadcastReceiver() {
@@ -43,8 +45,12 @@ class ExactAlarmReceiver : BroadcastReceiver() {
                     null
                 }
                 val mode = prefs?.let { BackgroundModes.normalize(it.backgroundMode) }
+                // In Foreground mode the exact alarm only exists as the fallback
+                // when a foreground-service start was blocked. That flag is
+                // process-local, so treat any Foreground exact alarm as expected
+                // even after the process was restarted.
                 val modeExpectsAlarm = mode == BackgroundModes.EXACT ||
-                    (mode == BackgroundModes.FOREGROUND && BackgroundWork.isMonitorStartBlocked())
+                    mode == BackgroundModes.FOREGROUND
                 if (prefs != null &&
                     app != null &&
                     modeExpectsAlarm &&
@@ -63,26 +69,32 @@ class ExactAlarmReceiver : BroadcastReceiver() {
                     } catch (_: Throwable) {
                         null
                     }
-                    // Cache-only alert check avoids re-arming the same unwarned run at +1s.
+                    // Evaluate cached transitions and warnings immediately so the
+                    // exact alarm still delivers boundary notifications on time even
+                    // if the WorkManager refresh is delayed by Doze. The worker later
+                    // evaluates the same state idempotently through the mutex/dedupe.
                     if (cached != null && prefs.notificationsEnabled) {
                         try {
-                            withTimeoutOrNull(ALERT_TIMEOUT_MS) {
-                                EnergyNotifications.evaluateAlerts(app, cached, System.currentTimeMillis())
+                            withTimeoutOrNull(EVALUATION_TIMEOUT_MS) {
+                                EnergyNotifications.evaluateBackground(
+                                    context = app,
+                                    previous = cached,
+                                    current = cached,
+                                    newVersions = emptyList(),
+                                    nowMs = System.currentTimeMillis(),
+                                )
                             }
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (_: Throwable) {
-                            // Best effort; the enqueued worker will also evaluate alerts.
+                            // Best effort; the enqueued worker will also evaluate.
                         }
                     }
+                    // Reconcile/re-arm the mode: retries the foreground service in
+                    // Foreground mode or schedules the next exact alarm.
                     try {
-                        withTimeoutOrNull(REARM_TIMEOUT_MS) {
-                            BackgroundWork.afterEvaluation(
-                                appContext,
-                                prefs,
-                                cached,
-                                System.currentTimeMillis(),
-                            )
+                        withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                            BackgroundWork.syncModeBlocking(appContext)
                         }
                     } catch (ce: CancellationException) {
                         throw ce
@@ -120,10 +132,9 @@ class ExactAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_EXACT_ALARM = "ua.mk.energy.app.action.EXACT_ALARM"
-        private const val PREFS_TIMEOUT_MS = 1_500L
-        private const val ENQUEUE_TIMEOUT_MS = 3_000L
-        private const val ALERT_TIMEOUT_MS = 2_000L
-        private const val REARM_TIMEOUT_MS = 2_500L
-        private const val SYNC_TIMEOUT_MS = 5_000L
+        private const val PREFS_TIMEOUT_MS = 1_200L
+        private const val ENQUEUE_TIMEOUT_MS = 2_000L
+        private const val EVALUATION_TIMEOUT_MS = 2_500L
+        private const val SYNC_TIMEOUT_MS = 4_000L
     }
 }
