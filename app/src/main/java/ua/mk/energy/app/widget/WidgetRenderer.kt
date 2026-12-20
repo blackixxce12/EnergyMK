@@ -55,6 +55,9 @@ internal object WidgetRenderer {
     private val LIGHT_SUMMARY_OFF = 0xFFB91C1C.toInt()
     private val LIGHT_SUMMARY_PROBABLY = 0xFFB45309.toInt()
 
+    /** Per-process salt keeps adapter URIs distinct across restarts and reboots. */
+    private val processToken: String = "${System.currentTimeMillis()}_${SystemClock.elapsedRealtimeNanos()}"
+
     /** FLAG_MUTABLE only exists on API 31+; older releases are mutable by default. */
     private val mutableFlag: Int
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -74,9 +77,9 @@ internal object WidgetRenderer {
         // Header interactions are identical in every state.
         val profileId = state.resolvedProfileId
         views.setTextViewText(R.id.widget_queue_pill, header)
-        views.setContentDescription(R.id.widget_refresh, s.widgetRefresh)
+        views.setContentDescription(R.id.widget_refresh_touch, s.widgetRefresh)
         views.setOnClickPendingIntent(
-            R.id.widget_refresh,
+            R.id.widget_refresh_touch,
             refreshPendingIntent(context, REQ_STATUS_REFRESH, appWidgetId),
         )
         views.setOnClickPendingIntent(
@@ -251,9 +254,9 @@ internal object WidgetRenderer {
         val profileId = state.resolvedProfileId
         views.setTextViewText(R.id.widget_schedule_title, s.widgetScheduleLabel)
         views.setTextViewText(R.id.widget_queue_pill, header)
-        views.setContentDescription(R.id.widget_refresh, s.widgetRefresh)
+        views.setContentDescription(R.id.widget_refresh_touch, s.widgetRefresh)
         views.setOnClickPendingIntent(
-            R.id.widget_refresh,
+            R.id.widget_refresh_touch,
             refreshPendingIntent(context, REQ_SCHEDULE_REFRESH, appWidgetId),
         )
         views.setOnClickPendingIntent(
@@ -307,12 +310,8 @@ internal object WidgetRenderer {
 
             WidgetUiState.NO_SCHEDULE_TODAY, WidgetUiState.NON_SUB -> {
                 val noSchedule = state.ui == WidgetUiState.NO_SCHEDULE_TODAY
-                val dayLabel = state.day?.dateLabel?.takeIf { it.isNotBlank() }
-                views.setViewVisibility(R.id.widget_schedule_date, View.VISIBLE)
-                views.setTextViewText(
-                    R.id.widget_schedule_date,
-                    if (dayLabel != null) "${s.widgetToday} · $dayLabel" else s.widgetToday,
-                )
+                // Avoid repeating "Today" in both the date line and the empty-state subtitle.
+                views.setViewVisibility(R.id.widget_schedule_date, View.GONE)
 
                 views.setViewVisibility(R.id.widget_schedule_empty, View.VISIBLE)
                 views.setImageViewResource(
@@ -470,16 +469,47 @@ internal object WidgetRenderer {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun refreshPendingIntent(context: Context, requestCode: Int, appWidgetId: Int): PendingIntent {
-        val intent = Intent(context, WidgetRefreshReceiver::class.java)
+    private fun refreshIntent(context: Context): Intent =
+        Intent(context, WidgetRefreshReceiver::class.java)
             .setAction(WidgetRefreshReceiver.ACTION_REFRESH)
             .setPackage(context.packageName)
-        return PendingIntent.getBroadcast(
+
+    private fun refreshPendingIntent(context: Context, requestCode: Int, appWidgetId: Int): PendingIntent =
+        PendingIntent.getBroadcast(
             context,
             widgetRequestCode(requestCode, appWidgetId),
-            intent,
+            refreshIntent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+
+    /** Cancels all PendingIntents previously registered for a deleted widget instance. */
+    fun cancelPendingIntents(context: Context, appWidgetId: Int, isSchedule: Boolean) {
+        val appContext = context.applicationContext ?: context
+        val openReq = if (isSchedule) REQ_SCHEDULE_OPEN else REQ_STATUS_OPEN
+        val refreshReq = if (isSchedule) REQ_SCHEDULE_REFRESH else REQ_STATUS_REFRESH
+
+        PendingIntent.getActivity(
+            appContext,
+            widgetRequestCode(openReq, appWidgetId),
+            openAppIntent(appContext, ""),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )?.cancel()
+
+        PendingIntent.getBroadcast(
+            appContext,
+            widgetRequestCode(refreshReq, appWidgetId),
+            refreshIntent(appContext),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )?.cancel()
+
+        if (isSchedule) {
+            PendingIntent.getActivity(
+                appContext,
+                widgetRequestCode(REQ_SCHEDULE_GRID, appWidgetId),
+                openAppIntent(appContext, ""),
+                PendingIntent.FLAG_NO_CREATE or mutableFlag,
+            )?.cancel()
+        }
     }
 
     /**
@@ -500,14 +530,14 @@ internal object WidgetRenderer {
         )
 
     /**
-     * Unique adapter intent per widget instance and per update generation, so the
-     * launcher binds a distinct factory and reloads the grid on every update.
-     * The monotonic elapsedRealtimeNanos component keeps the URI unique even
-     * after a process restart resets [gridGeneration] to zero.
+     * Unique adapter intent per widget instance and per grid generation, so the
+     * launcher rebinds when grid content changes while preserving the existing
+     * binding across unchanged refreshes. [processToken] keeps URIs distinct
+     * after a process restart or reboot resets [gridGeneration] to zero.
      */
     private fun gridAdapterIntent(context: Context, appWidgetId: Int, gridGeneration: Long): Intent =
         Intent(context, ScheduleWidgetService::class.java).apply {
-            val token = "${gridGeneration}_${SystemClock.elapsedRealtimeNanos()}"
+            val token = "${gridGeneration}_$processToken"
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             data = "energywidget://schedule/$appWidgetId/$token".toUri()
         }

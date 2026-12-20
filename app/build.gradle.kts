@@ -7,17 +7,29 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
-    val file = rootProject.file("keystore.properties")
-    if (file.exists()) {
-        file.inputStream().use { load(it) }
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.reader(Charsets.UTF_8).use { load(it) }
     }
 }
-// Public clones build unsigned release APKs; local release builds are signed
-// when keystore.properties points to an existing keystore file (both ignored
-// by git and never committed).
-val hasReleaseKeystore = keystoreProperties.isNotEmpty() &&
-    rootProject.file(keystoreProperties.getProperty("storeFile", "")).isFile
+// Public clones build unsigned release APKs; local release builds fail fast
+// when keystore.properties exists with missing or invalid signing fields.
+val releaseStoreFile = if (keystorePropertiesFile.exists()) {
+    val requiredKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    val missing = requiredKeys.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        error("Invalid keystore.properties: missing or blank ${missing.joinToString(", ")}")
+    }
+    rootProject.file(keystoreProperties.getProperty("storeFile").trim()).also { store ->
+        if (!store.isFile) {
+            error("Invalid keystore.properties: storeFile does not exist: ${store.path}")
+        }
+    }
+} else {
+    null
+}
+val hasReleaseKeystore = releaseStoreFile != null
 
 android {
     namespace = "ua.mk.energy.app"
@@ -30,21 +42,16 @@ android {
         applicationId = "ua.mk.energy.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
-        ndk {
-            // Rust core is built and verified for ARM; excluding x86/x86_64
-            // prevents installing a build whose native bridge has no library.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
+        versionCode = 4
+        versionName = "1.2.0"
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
+        if (releaseStoreFile != null) {
             create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storeFile = releaseStoreFile
                 storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyAlias = keystoreProperties.getProperty("keyAlias").trim()
                 keyPassword = keystoreProperties.getProperty("keyPassword")
             }
         }
@@ -90,6 +97,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Keep universal APK ARM-only even if a transitive dependency ships x86 libs.
+            excludes += setOf("**/x86/**", "**/x86_64/**")
+        }
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",

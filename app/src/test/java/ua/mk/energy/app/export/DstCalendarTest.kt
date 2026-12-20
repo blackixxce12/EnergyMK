@@ -1,5 +1,6 @@
 package ua.mk.energy.app.export
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -116,22 +117,101 @@ class DstCalendarTest {
         assertNotNull(fall.firstOrNull { it.key == outageEventKey("p1", "2026-10-25", 6, 8) })
     }
 
+    private fun unfoldIcs(ics: String): List<String> {
+        assertTrue("ICS must end with CRLF", ics.endsWith("\r\n"))
+        val physical = ics.removeSuffix("\r\n").split("\r\n")
+        val logical = ArrayList<String>()
+        for (line in physical) {
+            assertTrue("Line exceeds 75 octets: $line", line.toByteArray(Charsets.UTF_8).size <= 75)
+            if (line.startsWith(" ")) {
+                logical[logical.size - 1] = logical.last() + line.substring(1)
+            } else {
+                logical += line
+            }
+        }
+        return logical
+    }
+
+    private fun veventBlocks(logical: List<String>): List<List<String>> {
+        val blocks = ArrayList<List<String>>()
+        var current: ArrayList<String>? = null
+        for (line in logical) {
+            when (line) {
+                "BEGIN:VEVENT" -> current = ArrayList()
+                "END:VEVENT" -> {
+                    current?.let { blocks += it }
+                    current = null
+                }
+                else -> current?.add(line)
+            }
+        }
+        return blocks
+    }
+
+    private fun blockByUid(blocks: List<List<String>>, uid: String): List<String> {
+        val block = blocks.firstOrNull { it.contains("UID:$uid") }
+        assertNotNull("Missing event with UID $uid", block)
+        return block!!
+    }
+
+    private fun buildIcs(data: AppData): String = IcsBuilder.build(
+        IcsBuildInput(
+            appVersion = "1.1.0",
+            generatedAtMs = 1_700_000_000_000L,
+            strings = strings(),
+            profiles = listOf(profile),
+            data = data,
+        ),
+    )
+
     @Test
     fun icsExport_omitsGapOnlyEventAndKeepsRestore() {
         val date = "2026-03-29"
-        val data = appData(day(date, (6..7).toSet()))
-        val ics = IcsBuilder.build(
-            IcsBuildInput(
-                appVersion = "1.1.0",
-                generatedAtMs = 1_700_000_000_000L,
-                strings = strings(),
-                profiles = listOf(profile),
-                data = data,
-            ),
-        )
+        val logical = unfoldIcs(buildIcs(appData(day(date, (6..7).toSet()))))
         val gapUid = eventUid(outageEventKey("p1", date, 6, 8))
         val restoreUid = eventUid(restoreEventKey("p1", date, 8))
-        assertFalse("ICS must not contain the zero-length gap outage", ics.contains(gapUid))
-        assertTrue("ICS must keep the restore event", ics.contains(restoreUid))
+        assertFalse("ICS must not contain the zero-length gap outage", logical.contains("UID:$gapUid"))
+        assertTrue("ICS must keep the restore event", logical.contains("UID:$restoreUid"))
+    }
+
+    @Test
+    fun springForward_snapsGapBoundariesToTransitionWithoutBogus0430() {
+        val date = "2026-03-29"
+
+        // Slots 4..5 (02:00–03:00) -> 02:00..04:00 (real 1h), restore 04:00..04:15.
+        val blocks4to5 = veventBlocks(unfoldIcs(buildIcs(appData(day(date, (4..5).toSet())))))
+        val outage4to5 = blockByUid(blocks4to5, eventUid(outageEventKey("p1", date, 4, 6)))
+        assertTrue(outage4to5.contains("DTSTART;TZID=Europe/Kyiv:20260329T020000"))
+        assertTrue(outage4to5.contains("DTEND;TZID=Europe/Kyiv:20260329T040000"))
+        val restore4to5 = blockByUid(blocks4to5, eventUid(restoreEventKey("p1", date, 6)))
+        assertTrue(restore4to5.contains("DTSTART;TZID=Europe/Kyiv:20260329T040000"))
+        assertTrue(restore4to5.contains("DTEND;TZID=Europe/Kyiv:20260329T041500"))
+
+        // Slots 4..6 (02:00–03:30) -> 02:00..04:00 (no bogus 04:30), restore 04:00..04:15.
+        val blocks4to6 = veventBlocks(unfoldIcs(buildIcs(appData(day(date, (4..6).toSet())))))
+        val outage4to6 = blockByUid(blocks4to6, eventUid(outageEventKey("p1", date, 4, 7)))
+        assertTrue(outage4to6.contains("DTSTART;TZID=Europe/Kyiv:20260329T020000"))
+        assertTrue(outage4to6.contains("DTEND;TZID=Europe/Kyiv:20260329T040000"))
+        assertFalse(outage4to6.any { it.contains("043000") })
+        val restore4to6 = blockByUid(blocks4to6, eventUid(restoreEventKey("p1", date, 7)))
+        assertTrue(restore4to6.contains("DTSTART;TZID=Europe/Kyiv:20260329T040000"))
+        assertTrue(restore4to6.contains("DTEND;TZID=Europe/Kyiv:20260329T041500"))
+
+        // Slots 6..6 (03:00–03:30) -> outage collapses to 04:00..04:00 (skipped), restore 04:00..04:15.
+        val blocks6to6 = veventBlocks(unfoldIcs(buildIcs(appData(day(date, setOf(6))))))
+        val gap6to6Uid = eventUid(outageEventKey("p1", date, 6, 7))
+        assertEquals(0, blocks6to6.count { it.contains("UID:$gap6to6Uid") })
+        val restore6to6 = blockByUid(blocks6to6, eventUid(restoreEventKey("p1", date, 7)))
+        assertTrue(restore6to6.contains("DTSTART;TZID=Europe/Kyiv:20260329T040000"))
+        assertTrue(restore6to6.contains("DTEND;TZID=Europe/Kyiv:20260329T041500"))
+
+        // Slots 6..8 (03:00–04:30) -> 04:00..04:30, restore 04:30..04:45.
+        val blocks6to8 = veventBlocks(unfoldIcs(buildIcs(appData(day(date, (6..8).toSet())))))
+        val outage6to8 = blockByUid(blocks6to8, eventUid(outageEventKey("p1", date, 6, 9)))
+        assertTrue(outage6to8.contains("DTSTART;TZID=Europe/Kyiv:20260329T040000"))
+        assertTrue(outage6to8.contains("DTEND;TZID=Europe/Kyiv:20260329T043000"))
+        val restore6to8 = blockByUid(blocks6to8, eventUid(restoreEventKey("p1", date, 9)))
+        assertTrue(restore6to8.contains("DTSTART;TZID=Europe/Kyiv:20260329T043000"))
+        assertTrue(restore6to8.contains("DTEND;TZID=Europe/Kyiv:20260329T044500"))
     }
 }

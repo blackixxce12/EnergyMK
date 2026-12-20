@@ -18,6 +18,7 @@
     <string name="diag_refresh_now">Оновити зараз</string>
     <string name="diag_copy_report">Скопіювати звіт</string>
     <string name="diag_copied">Звіт скопійовано в буфер обміну</string>
+    <string name="diag_copy_failed">Не вдалося скопіювати звіт</string>
 
     <string name="diag_channel_direct">Напряму</string>
     <string name="diag_channel_relay">Резервний канал</string>
@@ -91,4 +92,6 @@
     <string name="diag_attempt_fetched">Дані від %1$s (оновлено)</string>
     <string name="diag_show_details">Показати технічні деталі</string>
     <string name="diag_hide_details">Сховати</string>
+    <string name="diag_state_expanded">Розгорнуто</string>
+    <string name="diag_state_collapsed">Згорнуто</string>
 </resources>

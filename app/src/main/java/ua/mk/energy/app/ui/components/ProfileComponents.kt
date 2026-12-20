@@ -5,7 +5,10 @@ package ua.mk.energy.app.ui.components
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -31,7 +33,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import android.content.res.Configuration
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.TimePickerDialogDefaults
+import androidx.compose.material3.TimePickerDisplayMode
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
@@ -41,12 +47,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -122,7 +130,6 @@ fun ProfileNotificationRulesEditor(
     val s = LocalAppStrings.current
     // Transient dialog target: plain remember keeps it scoped to this editor instance.
     var pickerTarget by remember { mutableStateOf<String?>(null) }
-    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -138,7 +145,7 @@ fun ProfileNotificationRulesEditor(
                     onChange(rules.copy(enabled = enabled).sanitized())
                 },
             )
-            HorizontalDivider(color = dividerColor)
+            HorizontalDivider()
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -194,7 +201,7 @@ fun ProfileNotificationRulesEditor(
             )
         }
 
-        HorizontalDivider(color = dividerColor)
+        HorizontalDivider()
 
         RulesSwitchRow(
             title = s.raw(R.string.prof_rules_outage_start_title),
@@ -221,7 +228,7 @@ fun ProfileNotificationRulesEditor(
             onCheckedChange = { value -> onChange(rules.copy(notifyUncertainty = value).sanitized()) },
         )
 
-        HorizontalDivider(color = dividerColor)
+        HorizontalDivider()
 
         RulesSwitchRow(
             title = s.raw(R.string.prof_rules_quiet_title),
@@ -256,6 +263,7 @@ fun ProfileNotificationRulesEditor(
                             text = s.raw(R.string.prof_rules_quiet_from, startLabel),
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clearAndSetSemantics {},
                         )
                     }
                     OutlinedButton(
@@ -274,6 +282,7 @@ fun ProfileNotificationRulesEditor(
                             text = s.raw(R.string.prof_rules_quiet_to, endLabel),
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clearAndSetSemantics {},
                         )
                     }
                 }
@@ -334,12 +343,13 @@ private fun RulesSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .toggleable(
                 value = checked,
                 onValueChange = onCheckedChange,
                 role = Role.Switch,
-            ),
+            )
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -359,6 +369,17 @@ private fun RulesSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = null,
+            thumbContent = if (checked) {
+                {
+                    MsIcon(
+                        R.drawable.ic_ms_check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                null
+            },
         )
     }
 }
@@ -387,39 +408,64 @@ private fun QuietTimePickerDialog(
         initialMinute = clamped % 60,
         is24Hour = true,
     )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-        text = {
-            // Dialog content gets its own window context; provide the localized
-            // context inside the dialog content so Material3 TimePicker strings
-            // follow the in-app language instead of the system locale.
+    var showDial by rememberSaveable { mutableStateOf(true) }
+    val displayMode = if (showDial) TimePickerDisplayMode.Picker else TimePickerDisplayMode.Input
+
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedContext.resources.configuration,
+    ) {
+        TimePickerDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+            modeToggleButton = {
+                // Dialog content gets its own window context; provide the localized
+                // context inside the dialog slots so Material3 TimePicker strings
+                // follow the in-app language instead of the system locale.
+                CompositionLocalProvider(
+                    LocalContext provides localizedContext,
+                    LocalConfiguration provides localizedContext.resources.configuration,
+                ) {
+                    TimePickerDialogDefaults.DisplayModeToggle(
+                        onDisplayModeChange = { showDial = !showDial },
+                        displayMode = displayMode,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val minute = (pickerState.hour * 60 + pickerState.minute).coerceIn(0, 1439)
+                        onConfirm(minute)
+                    },
+                ) {
+                    Text(s.raw(R.string.prof_action_done))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(s.raw(R.string.prof_action_cancel))
+                }
+            },
+        ) {
             CompositionLocalProvider(
                 LocalContext provides localizedContext,
                 LocalConfiguration provides localizedContext.resources.configuration,
             ) {
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()),
                     contentAlignment = Alignment.Center,
                 ) {
-                    TimePicker(state = pickerState)
+                    if (showDial) {
+                        TimePicker(state = pickerState)
+                    } else {
+                        TimeInput(state = pickerState)
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val minute = (pickerState.hour * 60 + pickerState.minute).coerceIn(0, 1439)
-                    onConfirm(minute)
-                },
-            ) {
-                Text(s.raw(R.string.prof_action_done))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(s.raw(R.string.prof_action_cancel))
-            }
-        },
-    )
+        }
+    }
 }

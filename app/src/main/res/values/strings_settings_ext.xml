@@ -111,13 +111,14 @@
     <string name="bg_mode_foreground_desc">Постійна служба перевіряє графік кожні 30 секунд і показує постійне малопомітне сповіщення. Запускається після перезавантаження телефона і працює, доки ви не зміните режим.</string>
     <string name="bg_mode_foreground_pro">Максимальна точність: перевірка кожні 30 секунд і швидка реакція на зміни</string>
     <string name="bg_mode_foreground_con">Найбільше витрачає батарею</string>
-    <string name="bg_mode_foreground_con2">У шторці постійно видно сповіщення служби; систему може зупинити її з налаштувань</string>
+    <string name="bg_mode_foreground_con2">У шторці постійно видно сповіщення служби; її можна зупинити з системних налаштувань</string>
 
     <!-- Background mode settings: runtime status -->
     <string name="bg_status_title">Стан системи</string>
     <string name="bg_exact_status_allowed">Точні будильники: дозволено</string>
     <string name="bg_exact_status_denied">Точні будильники: не дозволено</string>
     <string name="bg_exact_status_not_needed">Точні будильники: не потрібно (Android &lt; 12)</string>
+    <string name="bg_exact_status_not_needed_mode">Точні будильники: не потрібно в цьому режимі</string>
     <string name="bg_exact_missing_banner">Режим «Точно» вибрано, але дозволу немає — зараз використовується WorkManager із можливими затримками</string>
     <string name="bg_exact_active_line">Режим «Точно» активний: будильники спрацьовуватимуть вчасно</string>
     <string name="bg_exact_grant">Надати дозвіл</string>
@@ -130,7 +131,6 @@
     <string name="bg_battery_hint">Android або оболонка виробника може затримувати фонову роботу. Виберіть «Без обмежень», щоб дозволити роботу у фоні.</string>
     <string name="bg_battery_open">Налаштування батареї</string>
     <string name="bg_link_diagnostics">Діагностика API</string>
-    <string name="bg_link_rules">Правила сповіщень</string>
 
     <!-- Background mode settings: honest limitations -->
     <string name="bg_limits_title">Обмеження</string>

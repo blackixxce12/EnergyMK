@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,8 +50,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ua.mk.energy.app.R
@@ -60,8 +66,8 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.kyivSlotInstantMs
 import ua.mk.energy.app.core.queueById
-import ua.mk.energy.app.core.queueByName
 import ua.mk.energy.app.core.queueTypeLabel
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusCategoryLabel
@@ -135,7 +141,8 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
         KyivTime.deviceDateMismatchNote(coarseNow.epochMs, s)
     }
     val tomorrowMissing = remember(data.days, coarseNow.date) {
-        data.days.none { it.date == KyivTime.tomorrow(coarseNow.epochMs).toString() }
+        val tomorrowIso = KyivTime.tomorrow(coarseNow.epochMs).toString()
+        data.days.none { it.date == tomorrowIso && it.hasSchedule }
     }
 
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
@@ -335,6 +342,7 @@ private fun ScheduleControlBar(
                         val selected = profile.id == activeProfileId
                         Surface(
                             onClick = { onSelectProfile(profile.id) },
+                            modifier = Modifier.semantics { this.selected = selected },
                             shape = RoundedCornerShape(50),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -397,9 +405,15 @@ private fun ScheduleControlBar(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     FilledTonalButton(
                         onClick = onOpenQueuePicker,
+                        modifier = Modifier.padding(end = 8.dp),
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     ) {
@@ -413,7 +427,6 @@ private fun ScheduleControlBar(
                         Spacer(Modifier.width(4.dp))
                         MsIcon(R.drawable.ic_ms_expand_more, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
-                    Spacer(Modifier.weight(1f))
                     KyivChip(nowMs = nowMs)
                 }
                 if (mismatchNote != null) {
@@ -453,7 +466,7 @@ private fun ProfileOverviewRow(
             text = s.raw(R.string.more_profiles_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.padding(horizontal = 2.dp).semantics { heading() },
         )
         Row(
             modifier = Modifier
@@ -493,7 +506,9 @@ private fun ProfileOverviewCard(
     val slotIndex = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
     Surface(
         onClick = onClick,
-        modifier = Modifier.width(214.dp),
+        modifier = Modifier
+            .widthIn(min = 214.dp, max = 300.dp)
+            .semantics { selected = active },
         shape = MaterialTheme.shapes.large,
         color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh
         else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -511,10 +526,12 @@ private fun ProfileOverviewCard(
                     text = profile.name.ifBlank { s.raw(R.string.prof_default_name) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (queue != null) {
+                    Spacer(Modifier.width(8.dp))
                     QueueBadge(
                         name = queue.name,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -556,7 +573,8 @@ private fun ProfileOverviewCard(
                     text = overviewNextChangeText(s, statuses, data.timeSeries, slotIndex),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -695,7 +713,8 @@ private fun SelectedDayHero(day: DayData, queue: QueueInfo) {
                         text = KyivTime.dayTitle(day.date, day.dateLabel, s),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -705,7 +724,7 @@ private fun SelectedDayHero(day: DayData, queue: QueueInfo) {
                             KyivTime.formatDuration(probablyMinutes, s),
                         ),
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
             }
@@ -715,13 +734,13 @@ private fun SelectedDayHero(day: DayData, queue: QueueInfo) {
                     R.drawable.ic_ms_schedule,
                     contentDescription = null,
                     modifier = Modifier.padding(top = 1.dp).size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
                     text = s.selectedDayNote(KyivTime.utcOffsetLabelForDate(day.date)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
         }
@@ -752,6 +771,7 @@ private fun NoScheduleOtherDayHero(dateIso: String) {
                 Text(
                     text = s.otherDayNoScheduleTitle(KyivTime.formatDateLabel(dateIso)),
                     style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -794,7 +814,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
     val nextText = if (nextIndex == null) {
         s.heroNoChange
     } else {
-        val millis = (((nextIndex - slotIndex) * 1800L - now.secondsIntoSlot) * 1000L).coerceAtLeast(0L)
+        val millis = (kyivSlotInstantMs(now.date, nextIndex) - now.epochMs).coerceAtLeast(0L)
         val nextTime = data.timeSeries.getOrNull(nextIndex)?.start ?: KyivTime.formatMinutesOfDay(nextIndex * 30)
         val nextLabel = when (statusCategory(statuses.getOrNull(nextIndex) ?: Statuses.ON)) {
             StatusCategory.ON -> s.heroNextOn
@@ -827,8 +847,14 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
             tint = MaterialTheme.colorScheme.onSurface,
         )
         Column(modifier = Modifier.padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Surface(
+                    modifier = Modifier.padding(end = 8.dp),
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -851,7 +877,6 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
                 QueueBadge(
                     name = queue.name,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f),
@@ -875,13 +900,14 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
                         text = statusCategoryLabel(s, code),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = visual.onContainer,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = s.heroSlotLeft(now.currentSlotRange, minutesLeft),
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = visual.onContainer,
                     )
                 }
             }
@@ -893,7 +919,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
                     .height(8.dp)
                     .clip(RoundedCornerShape(50)),
                 color = visual.accent,
-                trackColor = visual.accent.copy(alpha = 0.20f),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Top) {
@@ -901,13 +927,13 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
                     R.drawable.ic_ms_update,
                     contentDescription = null,
                     modifier = Modifier.padding(top = 1.dp).size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = visual.onContainer,
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
                     text = nextText,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = visual.onContainer,
                 )
             }
         }
@@ -938,6 +964,7 @@ private fun NoScheduleHero(hasAnyTodayPlaceholder: Boolean) {
                 Text(
                     text = if (hasAnyTodayPlaceholder) s.todayNotPublished else s.todayNoData,
                     style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -975,6 +1002,7 @@ private fun NonSubQueueHero(queue: QueueInfo) {
                     text = s.queueLabel(queue.name),
                     style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -1011,6 +1039,7 @@ private fun NonSubQueueCard(queue: QueueInfo, onPickSubQueue: () -> Unit) {
                 Text(
                     text = s.nonsubNoScheduleTitle,
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -1091,7 +1120,11 @@ private fun DaySummaryCard(
     EnergyCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(KyivTime.dayTitle(day.date, day.dateLabel, s), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    KyivTime.dayTitle(day.date, day.dateLabel, s),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = s.summarySlotsNote,
                     style = MaterialTheme.typography.labelSmall,
@@ -1219,7 +1252,8 @@ private fun SummaryMetric(label: String, minutes: Int, code: String, modifier: M
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(4.dp))
@@ -1242,6 +1276,7 @@ private fun windowLabel(s: AppStrings, span: StatusSpan): String = when (span.ca
 private fun WindowRow(span: StatusSpan, isNow: Boolean) {
     val s = LocalAppStrings.current
     val visual = statusVisual(span.rawCode)
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -1253,7 +1288,7 @@ private fun WindowRow(span: StatusSpan, isNow: Boolean) {
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (largeFont) Alignment.Top else Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
@@ -1266,14 +1301,17 @@ private fun WindowRow(span: StatusSpan, isNow: Boolean) {
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = "${span.start}–${span.end}",
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                     )
                     if (isNow) {
-                        Spacer(Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -1294,8 +1332,15 @@ private fun WindowRow(span: StatusSpan, isNow: Boolean) {
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (largeFont) {
+                    Spacer(Modifier.height(6.dp))
+                    StatusBadge(code = span.rawCode, short = true, iconSize = 14.dp)
+                }
             }
-            StatusBadge(code = span.rawCode, short = true, iconSize = 14.dp)
+            if (!largeFont) {
+                Spacer(Modifier.width(8.dp))
+                StatusBadge(code = span.rawCode, short = true, iconSize = 14.dp)
+            }
         }
     }
 }
@@ -1319,7 +1364,11 @@ private fun QueuePickerSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         ) {
-            Text(s.pickerQueueTitle, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                s.pickerQueueTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = s.pickerQueueSubtitle,
@@ -1357,8 +1406,8 @@ private fun SlotDetailSheet(
     val code = statuses.getOrElse(slotIndex) { Statuses.ON }
     val visual = statusVisual(code)
     val slot = timeSeries.getOrNull(slotIndex)
-    val start = slot?.start ?: KyivTime.formatMinutesOfDay(slotIndex * 30)
-    val end = slot?.end ?: KyivTime.formatMinutesOfDay(slotIndex * 30 + 30)
+    val start = slot?.start ?: KyivTime.formatSlotBoundaryMinutes(slotIndex * 30)
+    val end = slot?.end ?: KyivTime.formatSlotBoundaryMinutes(slotIndex * 30 + 30)
     val isNow = isLiveToday && now.date == day.date && now.slotIndex == slotIndex
 
     ModalBottomSheet(
@@ -1381,6 +1430,7 @@ private fun SlotDetailSheet(
                 text = "$start–$end",
                 style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(2.dp))
             Text(
@@ -1415,7 +1465,7 @@ private fun SlotDetailSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(statusFullLabel(s, code), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
-                        Text(statusDescription(s, code), style = MaterialTheme.typography.bodySmall, color = visual.onContainer.copy(alpha = 0.85f))
+                        Text(statusDescription(s, code), style = MaterialTheme.typography.bodySmall, color = visual.onContainer)
                     }
                 }
             }

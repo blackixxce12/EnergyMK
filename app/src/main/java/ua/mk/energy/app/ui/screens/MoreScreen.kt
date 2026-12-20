@@ -4,8 +4,10 @@ package ua.mk.energy.app.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,18 +23,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -57,13 +66,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,6 +108,26 @@ private fun notificationsAllowedBySystem(context: Context): Boolean {
     return permissionGranted &&
         NotificationManagerCompat.from(context).areNotificationsEnabled() &&
         !EnergyNotifications.isChannelBlocked(context)
+}
+
+private fun moreOpenAppNotificationSettings(context: Context) {
+    try {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Throwable) {
+        try {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = "package:${context.packageName}".toUri()
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+        } catch (_: Throwable) {
+            // No settings activity available; the warning text stays visible.
+        }
+    }
 }
 
 @Composable
@@ -176,6 +209,7 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 onTest = { viewModel.sendTestNotification() },
                 onOpenRules = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_SETTINGS) },
                 onOpenHistory = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_HISTORY) },
+                onOpenSystemSettings = { moreOpenAppNotificationSettings(context) },
             )
         }
         item(key = "background") {
@@ -250,7 +284,8 @@ fun MoreScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             title = { Text(s.addrUnavailableTitle) },
             text = {
                 Text(
-                    s.moreUnavailableText(blocked.name, queueTypeLabel(s, blocked.type)),
+                    text = s.moreUnavailableText(blocked.name, queueTypeLabel(s, blocked.type)),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -290,7 +325,11 @@ private fun AppearanceCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.appearanceTitle, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.appearanceTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.appearanceSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -302,11 +341,16 @@ private fun AppearanceCard(
         if (largeFont) {
             // At large font scales three segments cannot fit on a phone width;
             // switch to full-width radio rows with no truncation.
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            ) {
                 modes.forEachIndexed { index, (modeKey, label) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .selectable(
                                 selected = index == selectedIndex,
                                 onClick = { onThemeMode(modeKey) },
@@ -333,6 +377,7 @@ private fun AppearanceCard(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     )
@@ -340,27 +385,51 @@ private fun AppearanceCard(
             }
         }
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        HorizontalDivider()
         Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = dynamicColor && dynamicSupported,
+                    enabled = dynamicSupported,
+                    role = Role.Switch,
+                    onValueChange = onDynamicColor,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.dynamicColorsTitle, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    s.dynamicColorsTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (dynamicSupported) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    text = if (dynamicSupported) {
                         s.dynamicColorsText
                     } else {
                         s.dynamicColorsUnavailable
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (dynamicSupported) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
                 )
             }
             Spacer(Modifier.width(10.dp))
             Switch(
-                checked = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                onCheckedChange = onDynamicColor,
-                enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                checked = dynamicColor && dynamicSupported,
+                onCheckedChange = null,
+                enabled = dynamicSupported,
             )
         }
     }
@@ -394,7 +463,11 @@ private fun LanguageCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.languageTitle, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.languageTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.languageSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -404,11 +477,16 @@ private fun LanguageCard(
         }
         Spacer(Modifier.height(12.dp))
         if (largeFont) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            ) {
                 options.forEachIndexed { index, (langKey, label) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .selectable(
                                 selected = index == selectedIndex,
                                 onClick = { onLanguage(langKey) },
@@ -435,6 +513,7 @@ private fun LanguageCard(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     )
@@ -452,6 +531,7 @@ private fun NotificationsCard(
     onTest: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
 ) {
     val s = LocalAppStrings.current
     EnergyCard {
@@ -472,7 +552,11 @@ private fun NotificationsCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.notificationsTitle, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.notificationsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.notificationsSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -481,7 +565,17 @@ private fun NotificationsCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = onToggle,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = s.notificationsToggleText,
                 style = MaterialTheme.typography.bodySmall,
@@ -491,7 +585,7 @@ private fun NotificationsCard(
             Spacer(Modifier.width(10.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onToggle,
+                onCheckedChange = null,
             )
         }
         if (!permissionGranted) {
@@ -501,6 +595,13 @@ private fun NotificationsCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
             )
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                onClick = onOpenSystemSettings,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                Text(s.raw(R.string.exp_open_settings))
+            }
         }
         Spacer(Modifier.height(10.dp))
         FilledTonalButton(
@@ -580,7 +681,11 @@ private fun ProfilesHubCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.raw(R.string.more_profiles_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.raw(R.string.more_profiles_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.raw(R.string.more_profiles_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -589,7 +694,7 @@ private fun ProfilesHubCard(
             }
             MsIcon(
                 R.drawable.ic_ms_chevron_right,
-                contentDescription = s.raw(R.string.more_open),
+                contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -618,6 +723,7 @@ private fun ProfilesHubCard(
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = if (profile.id == active.id) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -641,7 +747,6 @@ private fun HubCard(
     subtitle: String,
     onClick: () -> Unit,
 ) {
-    val s = LocalAppStrings.current
     EnergyCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -655,7 +760,11 @@ private fun HubCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     subtitle,
@@ -666,7 +775,7 @@ private fun HubCard(
             Spacer(Modifier.width(6.dp))
             MsIcon(
                 R.drawable.ic_ms_chevron_right,
-                contentDescription = s.raw(R.string.more_open),
+                contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -695,7 +804,11 @@ private fun WidgetsHintCard() {
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.widgetsTitle, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.widgetsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     s.raw(R.string.more_widgets_v11),
@@ -717,6 +830,7 @@ private fun DataCard(
     onOpenSite: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
     val viaChip: Triple<String, androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> = when {
         dataState.transport == "cache" -> Triple(
             s.chipCache,
@@ -752,11 +866,15 @@ private fun DataCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         s.dataTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.semantics { heading() },
                     )
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -768,6 +886,7 @@ private fun DataCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
@@ -802,35 +921,55 @@ private fun DataCard(
         InfoRow(s.infoDates, publishedDates.ifBlank { s.infoNoPublished })
         InfoRow(s.infoTimezone, "Europe/Kyiv · ${KyivTime.utcOffsetLabel(nowMs)}")
         val deviceZone = java.time.ZoneId.systemDefault()
-        val deviceOffset = deviceZone.rules.getOffset(java.time.Instant.ofEpochMilli(nowMs)).id
-        InfoRow(s.infoDevice, "${deviceZone.id} · UTC$deviceOffset")
+        InfoRow(s.infoDevice, "${deviceZone.id} · ${KyivTime.utcOffsetLabel(nowMs, deviceZone)}")
 
         Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        val refreshButton: @Composable (Modifier) -> Unit = { btnModifier ->
             FilledTonalButton(
                 onClick = onRefresh,
                 enabled = !dataState.refreshing,
-                modifier = Modifier.weight(1f),
+                modifier = btnModifier,
             ) {
                 if (dataState.refreshing) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = LocalContentColor.current,
                     )
                 } else {
                     MsIcon(R.drawable.ic_ms_refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(if (dataState.refreshing) s.actionRefreshing else s.actionUpdate, maxLines = 1)
+                Text(
+                    text = if (dataState.refreshing) s.actionRefreshing else s.actionUpdate,
+                    maxLines = if (largeFont) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
-            OutlinedButton(onClick = onOpenSite) {
+        }
+        val siteButton: @Composable (Modifier) -> Unit = { btnModifier ->
+            OutlinedButton(onClick = onOpenSite, modifier = btnModifier) {
                 MsIcon(R.drawable.ic_ms_open_in_new, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(s.actionSite)
+                Text(s.actionSite, textAlign = TextAlign.Center)
+            }
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                refreshButton(Modifier.fillMaxWidth())
+                siteButton(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                refreshButton(Modifier.weight(1f))
+                siteButton(Modifier)
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -929,7 +1068,11 @@ private fun QueueDirectoryCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.directoryTitle, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.directoryTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.directorySubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -955,10 +1098,10 @@ private fun QueueDirectoryCard(
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 list.forEach { q ->
-                    val selected = if (q.type == "sub") {
+                    val isSelected = if (q.type == "sub") {
                         q.id == selectedQueueId || (selectedQueueId <= 0L && q.name == selectedQueueName)
                     } else {
                         false
@@ -968,26 +1111,30 @@ private fun QueueDirectoryCard(
                             if (q.type == "sub") onOpenQueue(q) else onUnavailableQueue(q)
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                         ),
-                        modifier = Modifier.semantics {
-                            role = Role.Button
-                            contentDescription = if (q.type == "sub") {
-                                s.directoryA11yOpen(q.name)
-                            } else {
-                                s.directoryA11yUnavailable(q.name)
-                            }
-                        },
+                        modifier = Modifier
+                            .widthIn(min = 48.dp)
+                            .semantics {
+                                role = Role.Button
+                                selected = isSelected
+                                contentDescription = if (q.type == "sub") {
+                                    s.directoryA11yOpen(q.name)
+                                } else {
+                                    s.directoryA11yUnavailable(q.name)
+                                }
+                            },
                     ) {
                         Text(
                             text = q.name,
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                         )
                     }
@@ -1018,7 +1165,12 @@ private fun AboutCard(appVersion: String, queueName: String) {
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Energy MK", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "Energy MK",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.aboutVersion(appVersion),
                     style = MaterialTheme.typography.labelMedium,
@@ -1028,7 +1180,7 @@ private fun AboutCard(appVersion: String, queueName: String) {
             QueueBadge(name = queueName, containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        HorizontalDivider()
         Spacer(Modifier.height(12.dp))
         Text(
             s.aboutText1,

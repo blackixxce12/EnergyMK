@@ -185,6 +185,7 @@ object ExportManager {
         "record_type,date,weekday,slot,start,end,status,category,queue_id,queue_name,profile,metric,value"
     private const val RECORD_SCHEDULE = "SCHEDULE"
     private const val RECORD_STATISTICS = "STATISTICS"
+    private val CSV_FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
 
     private val fileStampFormat = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT)
 
@@ -254,16 +255,16 @@ object ExportManager {
                     sb,
                     listOf(
                         RECORD_SCHEDULE,
-                        day.date,
+                        neutralizeCsvFormula(day.date),
                         weekday.toString(),
                         slot.toString(),
-                        timeLabel(slot, timeSeries),
-                        timeLabel(slot + 1, timeSeries),
-                        code,
-                        category,
+                        neutralizeCsvFormula(timeLabel(slot, timeSeries)),
+                        neutralizeCsvFormula(timeLabel(slot + 1, timeSeries)),
+                        neutralizeCsvFormula(code),
+                        neutralizeCsvFormula(category),
                         queueIdText,
-                        queueName,
-                        profileName,
+                        neutralizeCsvFormula(queueName),
+                        neutralizeCsvFormula(profileName),
                         "",
                         "",
                     ),
@@ -304,7 +305,21 @@ object ExportManager {
     ) {
         appendCsvRow(
             sb,
-            listOf(RECORD_STATISTICS, date, weekday, "", "", "", "", "", queueId, queueName, profileName, metric, value),
+            listOf(
+                RECORD_STATISTICS,
+                neutralizeCsvFormula(date),
+                weekday,
+                "",
+                "",
+                "",
+                "",
+                "",
+                queueId,
+                neutralizeCsvFormula(queueName),
+                neutralizeCsvFormula(profileName),
+                neutralizeCsvFormula(metric),
+                value,
+            ),
         )
     }
 
@@ -314,6 +329,18 @@ object ExportManager {
             sb.append(csvEscape(fields[index]))
         }
         sb.append(CRLF)
+    }
+
+    /**
+     * Neutralizes spreadsheet formula injection by prefixing `'` when a text
+     * field starts with a formula trigger (`=`, `+`, `-`, `@`, `\t`, `\r`),
+     * including after leading ASCII spaces or line feeds.
+     */
+    fun neutralizeCsvFormula(field: String): String {
+        if (field.isEmpty()) return field
+        if (field[0] in CSV_FORMULA_TRIGGERS) return "'$field"
+        val firstNonPadding = field.firstOrNull { it != ' ' && it != '\n' } ?: return field
+        return if (firstNonPadding in CSV_FORMULA_TRIGGERS) "'$field" else field
     }
 
     /** RFC 4180 field escaping: quotes fields containing separators/quotes/newlines. */

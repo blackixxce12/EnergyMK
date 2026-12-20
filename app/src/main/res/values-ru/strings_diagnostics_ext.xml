@@ -18,6 +18,7 @@
     <string name="diag_refresh_now">Обновить сейчас</string>
     <string name="diag_copy_report">Скопировать отчёт</string>
     <string name="diag_copied">Отчёт скопирован в буфер обмена</string>
+    <string name="diag_copy_failed">Не удалось скопировать отчёт</string>
 
     <string name="diag_channel_direct">Напрямую</string>
     <string name="diag_channel_relay">Резервный канал</string>
@@ -91,4 +92,6 @@
     <string name="diag_attempt_fetched">Данные от %1$s (обновлено)</string>
     <string name="diag_show_details">Показать технические детали</string>
     <string name="diag_hide_details">Скрыть</string>
+    <string name="diag_state_expanded">Развёрнуто</string>
+    <string name="diag_state_collapsed">Свёрнуто</string>
 </resources>

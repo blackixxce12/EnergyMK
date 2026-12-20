@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,9 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,8 +53,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -106,6 +110,9 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
 
     val steps = remember(addressState, s) { buildSteps(s, addressState) }
     val hasAnySelection = addressState.selectedFilii != null
+    val distinctResult = remember(addressState.result) {
+        addressState.result?.distinctBy { it.queueId to it.queueName }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -131,7 +138,11 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(s.addrIntroTitle, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            s.addrIntroTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             s.addrIntroText,
@@ -155,7 +166,7 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                     Text(
                         s.addrSectionTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
+                        modifier = Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
                     )
                     if (hasAnySelection) {
                         TextButton(onClick = { viewModel.resetAddress() }) {
@@ -245,7 +256,11 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(s.addrNotFoundTitle, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    s.addrNotFoundTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.semantics { heading() },
+                                )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     s.addrNotFoundText,
@@ -257,7 +272,7 @@ fun AddressScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             } else {
-                items(result, key = { "resolved-${it.queueId}-${it.queueName}" }) { queue ->
+                items(distinctResult.orEmpty(), key = { "resolved-${it.queueId}-${it.queueName}" }) { queue ->
                     ResolvedQueueCard(
                         queue = queue,
                         onOpenSchedule = {
@@ -466,12 +481,11 @@ private fun errorTitle(s: AppStrings, step: String?): String = when (step) {
 
 @Composable
 private fun AddressStepRow(step: AddressStep, onClick: () -> Unit) {
-    val s = LocalAppStrings.current
     val selected = step.selectedName != null
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = step.enabled, onClick = onClick)
+            .clickable(enabled = step.enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -530,7 +544,7 @@ private fun AddressStepRow(step: AddressStep, onClick: () -> Unit) {
             step.loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             step.enabled || selected -> MsIcon(
                 R.drawable.ic_ms_chevron_right,
-                contentDescription = if (step.enabled) s.addrStepA11yChange(step.title) else null,
+                contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -552,6 +566,21 @@ private fun ResolvedQueueCard(
     onSaveProfile: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
+    val queueBadge: @Composable () -> Unit = {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ) {
+            Text(
+                queue.queueName,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -560,55 +589,87 @@ private fun ResolvedQueueCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
+            if (largeFont) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MsIcon(
-                        R.drawable.ic_ms_bolt_fill,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MsIcon(
+                                R.drawable.ic_ms_bolt_fill,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                s.addrQueueLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                queue.outageType?.takeIf { it.isNotBlank() } ?: queueTypeLabel(s, queue.queueType),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        }
+                    }
+                    queueBadge()
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        s.addrQueueLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
-                    Text(
-                        queue.outageType?.takeIf { it.isNotBlank() } ?: queueTypeLabel(s, queue.queueType),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(
-                        queue.queueName,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MsIcon(
+                            R.drawable.ic_ms_bolt_fill,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            s.addrQueueLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            queue.outageType?.takeIf { it.isNotBlank() } ?: queueTypeLabel(s, queue.queueType),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    queueBadge()
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = s.addrKyivTimeNote(queueTypeLabel(s, queue.queueType)),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Spacer(Modifier.height(12.dp))
-            FilledTonalButton(
+            Button(
                 onClick = if (queue.queueType == "sub") onOpenSchedule else onUnavailable,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth(),
@@ -666,9 +727,17 @@ private fun SaveProfileFromAddressDialog(
     var colorIndex by remember { mutableIntStateOf(initialColorIndex.coerceIn(0, ProfilePalette.SIZE - 1)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.raw(R.string.core_addr_save_title)) },
+        title = {
+            Text(
+                s.raw(R.string.core_addr_save_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = s.raw(R.string.core_addr_save_text) + " · " + s.queueLabel(queue.queueName),
                     style = MaterialTheme.typography.bodySmall,
@@ -687,6 +756,7 @@ private fun SaveProfileFromAddressDialog(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 FlowRow(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -702,7 +772,7 @@ private fun SaveProfileFromAddressDialog(
                                 else MaterialTheme.colorScheme.outlineVariant,
                             ),
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .selectable(
                                     selected = selected,
@@ -712,14 +782,22 @@ private fun SaveProfileFromAddressDialog(
                                 .semantics { contentDescription = colorLabel },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                ProfileColorDot(index, size = 20.dp)
+                                ProfileColorDot(index, size = 24.dp)
                                 if (selected) {
-                                    MsIcon(
-                                        R.drawable.ic_ms_check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.24f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MsIcon(
+                                            R.drawable.ic_ms_check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                            tint = Color.White,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -792,9 +870,10 @@ private fun AddressPickerSheet(
 ) {
     val s = LocalAppStrings.current
     var query by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(items, query) {
+    val distinctItems = remember(items) { items.distinctBy { it.id } }
+    val filtered = remember(distinctItems, query) {
         val q = query.trim()
-        if (q.isEmpty()) items else items.filter { it.name.contains(q, ignoreCase = true) }
+        if (q.isEmpty()) distinctItems else distinctItems.filter { it.name.contains(q, ignoreCase = true) }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -803,13 +882,16 @@ private fun AddressPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = s.addrFoundCount(filtered.size, items.size),
+                text = s.addrFoundCount(filtered.size, distinctItems.size),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -842,20 +924,38 @@ private fun AddressPickerSheet(
                         .heightIn(min = 120.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        s.addrNothingFound,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            s.addrNothingFound,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (query.isNotEmpty()) {
+                            TextButton(onClick = { query = "" }) {
+                                Text(s.addrSearchClear)
+                            }
+                        }
+                    }
                 }
             } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 430.dp)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .selectableGroup(),
+                ) {
                     items(filtered, key = { it.id }) { item ->
                         val selected = item.id == selectedId
                         SelectableRow(
                             title = item.name,
-                            onClick = { onSelect(item) },
+                            modifier = Modifier.selectable(
+                                selected = selected,
+                                onClick = { onSelect(item) },
+                                role = Role.RadioButton,
+                            ),
                             leading = {
                                 Box(
                                     modifier = Modifier

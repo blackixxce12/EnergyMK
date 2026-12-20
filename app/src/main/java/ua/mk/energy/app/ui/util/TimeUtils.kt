@@ -56,7 +56,7 @@ object KyivTime {
             slotIndex = slotIndex,
             secondsIntoSlot = secondsIntoSlot,
             slotProgress = (secondsIntoSlot / 1800f).coerceIn(0f, 1f),
-            currentSlotRange = "${formatMinutesOfDay(slotStartMin)}–${formatMinutesOfDay(slotEndMin)}",
+            currentSlotRange = "${formatMinutesOfDay(slotStartMin)}–${formatSlotBoundaryMinutes(slotEndMin)}",
         )
     }
 
@@ -137,6 +137,10 @@ object KyivTime {
         return "%02d:%02d".format(Locale.ROOT, m / 60, m % 60)
     }
 
+    /** Slot boundary label: 1440 minutes (end of day) renders as "24:00", not "00:00". */
+    fun formatSlotBoundaryMinutes(totalMinutes: Int): String =
+        if (totalMinutes >= 24 * 60) "24:00" else formatMinutesOfDay(totalMinutes)
+
     fun minutesLeftInSlot(secondsIntoSlot: Int): Int = ceil((1800 - secondsIntoSlot) / 60.0).toInt().coerceAtLeast(0)
 
     /** "10 год", "8 год 30 хв", "45 хв" (Ukrainian) / "10 ч", "8 ч 30 мин", "45 мин" (Russian). */
@@ -180,13 +184,14 @@ object KyivTime {
 
     fun weekdayIndex(day: DayOfWeek): Int = day.value
 
-    /** "UTC+2" in winter, "UTC+3" during summer time. */
-    fun utcOffsetLabel(nowMs: Long = System.currentTimeMillis()): String {
-        val offsetSeconds = Instant.ofEpochMilli(nowMs).atZone(zone).offset.totalSeconds
-        val hours = offsetSeconds / 3600
-        val minutes = kotlin.math.abs(offsetSeconds % 3600) / 60
-        val sign = if (hours >= 0) "+" else "−"
-        return if (minutes == 0) "UTC$sign${kotlin.math.abs(hours)}" else "UTC$sign${kotlin.math.abs(hours)}:${minutes.toString().padStart(2, '0')}"
+    /** "UTC+2" in winter, "UTC+3" during summer time (or for any [targetZone]). */
+    fun utcOffsetLabel(nowMs: Long = System.currentTimeMillis(), targetZone: ZoneId = zone): String {
+        val offsetSeconds = Instant.ofEpochMilli(nowMs).atZone(targetZone).offset.totalSeconds
+        val absSeconds = kotlin.math.abs(offsetSeconds)
+        val hours = absSeconds / 3600
+        val minutes = (absSeconds % 3600) / 60
+        val sign = if (offsetSeconds >= 0) "+" else "−"
+        return if (minutes == 0) "UTC$sign$hours" else "UTC$sign$hours:${minutes.toString().padStart(2, '0')}"
     }
 
     /**

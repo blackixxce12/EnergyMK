@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,12 +22,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +57,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -97,6 +104,27 @@ private fun nsetSystemNotificationsAllowed(context: Context): Boolean {
 }
 
 private fun nsetOpenAppNotificationSettings(context: Context) {
+    val permissionGranted = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS,
+    ) == PackageManager.PERMISSION_GRANTED
+    val appEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    if (permissionGranted &&
+        appEnabled &&
+        EnergyNotifications.isChannelBlocked(context)
+    ) {
+        try {
+            val channelIntent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, EnergyNotifications.CHANNEL_ID)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(channelIntent)
+            return
+        } catch (_: Throwable) {
+            // Fall through to app notification settings below.
+        }
+    }
     try {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -185,6 +213,7 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
 
     val missedCount = history.count { NotificationDelivery.isMissed(it.delivery) }
     val effectiveEnabled = prefs.notificationsEnabled && systemAllowed
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -210,7 +239,11 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(s.raw(R.string.nset_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            s.raw(R.string.nset_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
                         Text(
                             s.raw(R.string.nset_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -219,7 +252,34 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
                     }
                 }
                 Spacer(Modifier.size(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val onToggleMaster: (Boolean) -> Unit = { enable ->
+                    if (!enable) {
+                        viewModel.setNotificationsEnabled(false)
+                    } else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled() ||
+                        EnergyNotifications.isChannelBlocked(context)
+                    ) {
+                        viewModel.postMessage(s.raw(R.string.nset_notifications_blocked))
+                    } else {
+                        viewModel.setNotificationsEnabled(true)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = effectiveEnabled,
+                            role = Role.Switch,
+                            onValueChange = onToggleMaster,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = s.raw(R.string.nset_master_toggle_text),
                         style = MaterialTheme.typography.bodySmall,
@@ -229,23 +289,7 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
                     Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = effectiveEnabled,
-                        onCheckedChange = { enable ->
-                            if (!enable) {
-                                viewModel.setNotificationsEnabled(false)
-                            } else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled() ||
-                                EnergyNotifications.isChannelBlocked(context)
-                            ) {
-                                viewModel.postMessage(s.raw(R.string.nset_notifications_blocked))
-                            } else {
-                                viewModel.setNotificationsEnabled(true)
-                            }
-                        },
+                        onCheckedChange = null,
                     )
                 }
                 if (!systemAllowed) {
@@ -301,7 +345,7 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.semantics {
+                            modifier = Modifier.clearAndSetSemantics {
                                 contentDescription = badgeDescription
                             },
                         ) {
@@ -380,54 +424,61 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
             ) {
-                Text(
-                    text = s.raw(R.string.nset_sheet_title, displayName),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Spacer(Modifier.size(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProfileColorDot(sheetProfile.colorIndex, size = 14.dp)
-                    Spacer(Modifier.width(8.dp))
-                    QueueBadge(name = sheetProfile.queueName)
-                    if (sheetProfile.addressLabel.isNotBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = sheetProfile.addressLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Spacer(Modifier.size(14.dp))
-                ProfileNotificationRulesEditor(
-                    rules = draft,
-                    onChange = { draft = it },
-                    showEnabledToggle = true,
-                )
-                Spacer(Modifier.size(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
                 ) {
+                    Text(
+                        text = s.raw(R.string.nset_sheet_title, displayName),
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProfileColorDot(sheetProfile.colorIndex, size = 14.dp)
+                        Spacer(Modifier.width(8.dp))
+                        QueueBadge(name = sheetProfile.queueName)
+                        if (sheetProfile.addressLabel.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = sheetProfile.addressLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.size(14.dp))
+                    ProfileNotificationRulesEditor(
+                        rules = draft,
+                        onChange = { draft = it },
+                        showEnabledToggle = true,
+                    )
+                }
+                Spacer(Modifier.size(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.size(12.dp))
+                val cancelButton: @Composable (Modifier) -> Unit = { btnModifier ->
                     TextButton(
                         onClick = { rulesProfileId = null },
-                        modifier = Modifier.weight(1f),
+                        modifier = btnModifier,
                     ) {
                         Text(s.actionCancel)
                     }
+                }
+                val saveButton: @Composable (Modifier) -> Unit = { btnModifier ->
                     Button(
                         onClick = {
                             viewModel.updateProfileRules(sheetProfile.id, draft.sanitized())
-                            viewModel.postMessage(s.raw(R.string.nset_rules_saved))
                             rulesProfileId = null
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = btnModifier,
                     ) {
                         MsIcon(
                             R.drawable.ic_ms_check,
@@ -439,6 +490,23 @@ fun NotificationSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = 
                             text = s.raw(R.string.nset_save),
                             textAlign = TextAlign.Center,
                         )
+                    }
+                }
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        saveButton(Modifier.fillMaxWidth())
+                        cancelButton(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        cancelButton(Modifier.weight(1f))
+                        saveButton(Modifier.weight(1f))
                     }
                 }
             }
@@ -478,7 +546,9 @@ private fun HowRulesWorkCard() {
             Text(
                 text = s.raw(R.string.nset_how_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
             )
         }
         Spacer(Modifier.size(10.dp))
@@ -504,7 +574,7 @@ private fun HowRulesWorkCard() {
             }
         }
         Spacer(Modifier.size(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        HorizontalDivider()
         Spacer(Modifier.size(8.dp))
         Row(verticalAlignment = Alignment.Top) {
             MsIcon(
@@ -532,6 +602,8 @@ private fun ProfileRulesCard(
     onEdit: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val displayName = nsetProfileDisplayName(profile, s)
+    val editLabel = s.raw(R.string.nset_edit_rules)
     EnergyCard {
         Row(verticalAlignment = Alignment.Top) {
             ProfileColorDot(
@@ -542,10 +614,11 @@ private fun ProfileRulesCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = nsetProfileDisplayName(profile, s),
+                    text = displayName,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.size(5.dp))
                 FlowRow(
@@ -556,15 +629,29 @@ private fun ProfileRulesCard(
                     if (isActive) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            ),
                         ) {
-                            Text(
-                                text = s.raw(R.string.nset_active_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MsIcon(
+                                    R.drawable.ic_ms_check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = s.raw(R.string.nset_active_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
@@ -581,14 +668,19 @@ private fun ProfileRulesCard(
         Spacer(Modifier.size(10.dp))
         RulesSummary(rules = profile.notifications, masterEnabled = masterEnabled)
         Spacer(Modifier.size(10.dp))
-        OutlinedButton(onClick = onEdit) {
+        OutlinedButton(
+            onClick = onEdit,
+            modifier = Modifier.semantics {
+                contentDescription = "$editLabel: $displayName"
+            },
+        ) {
             MsIcon(
                 R.drawable.ic_ms_tune,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text(s.raw(R.string.nset_edit_rules))
+            Text(editLabel)
         }
     }
 }

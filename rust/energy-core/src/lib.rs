@@ -20,7 +20,7 @@ use jni::EnvUnowned;
 use crate::compare::CompareEnvelope;
 use crate::model::Envelope;
 
-pub const APP_VERSION: &str = "1.1.0";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Downloads fresh data from the site (direct first, relay fallback), builds
 /// the canonical model and writes it to the on-disk cache. On failure, returns
@@ -132,7 +132,7 @@ pub extern "system" fn Java_ua_mk_energy_app_core_RustBridge_nativeRefresh<'loca
     cache_dir: JString<'local>,
 ) -> JString<'local> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'local>, jni::errors::Error> {
-        let dir = cache_dir.to_string();
+        let dir = cache_dir.try_to_string(env)?;
         let json = run_guarded(|| refresh(&dir));
         JString::from_str(env, json)
     });
@@ -146,7 +146,7 @@ pub extern "system" fn Java_ua_mk_energy_app_core_RustBridge_nativeLoadCache<'lo
     cache_dir: JString<'local>,
 ) -> JString<'local> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'local>, jni::errors::Error> {
-        let dir = cache_dir.to_string();
+        let dir = cache_dir.try_to_string(env)?;
         let json = run_guarded(|| load_cached(&dir));
         JString::from_str(env, json)
     });
@@ -163,9 +163,9 @@ pub extern "system" fn Java_ua_mk_energy_app_core_RustBridge_nativeCompare<'loca
     now_ms: jni::sys::jlong,
 ) -> JString<'local> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'local>, jni::errors::Error> {
-        let dir = cache_dir.to_string();
-        let ids = queue_ids_json.to_string();
-        let date = date_key.to_string();
+        let dir = cache_dir.try_to_string(env)?;
+        let ids = queue_ids_json.try_to_string(env)?;
+        let date = date_key.try_to_string(env)?;
         let json = run_guarded(|| compare_from_cache(&dir, &ids, &date, now_ms));
         JString::from_str(env, json)
     });
@@ -181,8 +181,8 @@ pub extern "system" fn Java_ua_mk_energy_app_core_RustBridge_nativeAddrOptions<'
     parent_id: jni::sys::jlong,
 ) -> JString<'local> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'local>, jni::errors::Error> {
-        let dir = cache_dir.to_string();
-        let lvl = level.to_string();
+        let dir = cache_dir.try_to_string(env)?;
+        let lvl = level.try_to_string(env)?;
         let json = run_guarded(|| addr::addr_options(&dir, &lvl, parent_id));
         JString::from_str(env, json)
     });
@@ -197,7 +197,7 @@ pub extern "system" fn Java_ua_mk_energy_app_core_RustBridge_nativeAddrResolve<'
     dom_id: jni::sys::jlong,
 ) -> JString<'local> {
     let outcome = unowned_env.with_env(|env| -> Result<JString<'local>, jni::errors::Error> {
-        let dir = cache_dir.to_string();
+        let dir = cache_dir.try_to_string(env)?;
         let json = run_guarded(|| addr::addr_resolve(&dir, dom_id));
         JString::from_str(env, json)
     });

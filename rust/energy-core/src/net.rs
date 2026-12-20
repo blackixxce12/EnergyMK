@@ -10,11 +10,13 @@ use std::sync::Once;
 use std::time::Duration;
 
 use chrono::Utc;
+use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use ureq::Agent;
 
 use crate::domain::parse_utc;
-use crate::model::AppData;
+use crate::model::{AppData, SLOT_COUNT};
 
 pub const DIRECT_BASE: &str = "https://off.energy.mk.ua";
 pub const RELAY_BASE: &str = "https://r.jina.ai/";
@@ -26,7 +28,11 @@ pub const PATH_Q3: &str = "/api/outage-queue/by-type/3";
 pub const PATH_TIMESERIES: &str = "/api/schedule/time-series";
 
 const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
-const USER_AGENT: &str = "EnergyMK/1.1 (Android; Mykolaiv outage schedule client)";
+const USER_AGENT: &str = concat!(
+    "EnergyMK/",
+    env!("CARGO_PKG_VERSION"),
+    " (Android; Mykolaiv outage schedule client)"
+);
 /// Queues and time-series are re-downloaded at least every 6 hours.
 const REFERENCE_TTL_SECS: i64 = 6 * 60 * 60;
 
@@ -94,38 +100,165 @@ pub fn new_relay_agent() -> Agent {
     build_agent(5, 15, 20, 25)
 }
 
-fn read_body(resp: &mut ureq::http::Response<ureq::Body>) -> Result<String, String> {
+struct BodyReadError {
+    message: String,
+    retryable: bool,
+}
+
+fn is_non_retryable_transport_error(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::Timeout(_)
+        | ureq::Error::BodyExceedsLimit(_)
+        | ureq::Error::HostNotFound
+        | ureq::Error::Tls(_)
+        | ureq::Error::Rustls(_)
+        | ureq::Error::LargeResponseHeader(..)
+        | ureq::Error::TooManyRedirects => true,
+        ureq::Error::Io(e) => matches!(
+            e.kind(),
+            std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::AddrNotAvailable
+                | std::io::ErrorKind::NetworkUnreachable
+                | std::io::ErrorKind::HostUnreachable
+        ),
+        _ => false,
+    }
+}
+
+fn classify_read_error(err: &ureq::Error) -> BodyReadError {
+    match err {
+        ureq::Error::Timeout(_) => BodyReadError {
+            message: "превышено время ожидания".to_string(),
+            retryable: false,
+        },
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => BodyReadError {
+            message: "превышено время ожидания".to_string(),
+            retryable: false,
+        },
+        ureq::Error::BodyExceedsLimit(_) => BodyReadError {
+            message: "ответ превышает допустимый размер".to_string(),
+            retryable: false,
+        },
+        _ => BodyReadError {
+            message: format!("ошибка чтения ответа: {}", err),
+            retryable: true,
+        },
+    }
+}
+
+fn read_body(resp: &mut ureq::http::Response<ureq::Body>) -> Result<String, BodyReadError> {
     let bytes = resp
         .body_mut()
         .with_config()
         .limit(MAX_BODY_BYTES)
         .read_to_vec()
-        .map_err(|e| format!("ошибка чтения ответа: {}", e))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|e| classify_read_error(&e))?;
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
-fn is_json_container(text: &str) -> bool {
-    let t = text.trim_start_matches('\u{feff}').trim_start();
-    (t.starts_with('[') || t.starts_with('{')) && serde_json::from_str::<Value>(t).is_ok()
+fn trim_bom_and_whitespace_in_place(s: &mut String, trim_end: bool) {
+    let stripped = s.trim_start_matches('\u{feff}').trim_start();
+    let start = s.len() - stripped.len();
+    if start > 0 {
+        s.drain(..start);
+    }
+    if trim_end {
+        let end = s.trim_end().len();
+        s.truncate(end);
+    }
+}
+
+/// Validates that a JSON value is an array without materializing a `Value` DOM.
+struct JsonArrayMarker;
+
+impl<'de> Deserialize<'de> for JsonArrayMarker {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ArrayVisitor;
+        impl<'de> Visitor<'de> for ArrayVisitor {
+            type Value = JsonArrayMarker;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON array")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(JsonArrayMarker)
+            }
+        }
+        deserializer.deserialize_seq(ArrayVisitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct SchedulesProbe {
+    #[allow(dead_code)]
+    schedules: JsonArrayMarker,
+}
+
+#[derive(Deserialize)]
+struct RelayErrorProbe {
+    #[serde(default)]
+    code: Option<Value>,
+    #[serde(rename = "readableMessage", default)]
+    readable_message: Option<Value>,
+    #[serde(default)]
+    name: Option<Value>,
+    #[serde(default)]
+    message: Option<Value>,
+}
+
+fn is_json_array(text: &str) -> bool {
+    text.starts_with('[') && serde_json::from_str::<JsonArrayMarker>(text).is_ok()
+}
+
+fn is_schedules_wrapper(text: &str) -> bool {
+    text.starts_with('{') && serde_json::from_str::<SchedulesProbe>(text).is_ok()
 }
 
 /// Validates that a direct response has the JSON shape expected for `path`:
-/// queues and time-series are arrays; the active schedule is an array (or an
-/// object with a `schedules` array). Anything else (captive portal, error
-/// object, HTML) triggers the relay fallback instead of a `parse_error`.
-fn is_expected_shape(path: &str, text: &str) -> bool {
+/// queues, time-series and address directory endpoints are arrays; the active
+/// schedule is an array (or an object with a `schedules` array) when
+/// `expect_array` is false. Anything else triggers the relay fallback instead
+/// of a `parse_error`.
+fn is_expected_shape(path: &str, text: &str, expect_array: bool) -> bool {
     let t = text.trim_start_matches('\u{feff}').trim_start();
-    match serde_json::from_str::<Value>(t) {
-        Ok(Value::Array(_)) => true,
-        Ok(Value::Object(map)) => {
-            path == PATH_SCHEDULE
-                && map
-                    .get("schedules")
-                    .map(|v| v.is_array())
-                    .unwrap_or(false)
-        }
-        _ => false,
+    if is_json_array(t) {
+        return true;
     }
+    !expect_array && path == PATH_SCHEDULE && is_schedules_wrapper(t)
+}
+
+fn parse_relay_status_code(code: i64) -> Option<u16> {
+    if (100..=599).contains(&code) {
+        Some(code as u16)
+    } else {
+        // Jina assertion errors use codes like 42206 (= 422 + suffix).
+        let family = code / 100;
+        (100..=599).contains(&family).then_some(family as u16)
+    }
+}
+
+fn is_obvious_error_body(candidate: &str) -> bool {
+    let head: String = candidate.chars().take(128).collect();
+    let lower = head.trim_start().to_ascii_lowercase();
+    if lower.starts_with("<!doctype html")
+        || lower.starts_with("<html")
+        || lower.starts_with("<head")
+        || lower.starts_with("<body")
+        || lower.starts_with("<title")
+    {
+        return true;
+    }
+    let first_line = lower.lines().next().unwrap_or("").trim();
+    first_line == "404"
+        || first_line == "not found"
+        || first_line.starts_with("404 ")
+        || first_line.starts_with("404:")
+        || (lower.starts_with("404\n") && lower.contains("not found"))
+        || (lower.starts_with("404\r\n") && lower.contains("not found"))
 }
 
 /// Short, user-facing transport descriptions (never raw English OS errors).
@@ -145,14 +278,17 @@ fn transport_error_text(err: &ureq::Error) -> String {
             std::io::ErrorKind::TimedOut => "превышено время ожидания".to_string(),
             _ => "сетевая ошибка".to_string(),
         },
-        ureq::Error::Tls(_) => "не удалось установить защищённое соединение".to_string(),
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => {
+            "не удалось установить защищённое соединение".to_string()
+        }
+        ureq::Error::LargeResponseHeader(..) => "сервер вернул слишком большие заголовки".to_string(),
         ureq::Error::TooManyRedirects => "неожиданный редирект".to_string(),
         _ => "сетевая ошибка".to_string(),
     }
 }
 
 /// GET to the origin directly. Used first from every region.
-fn direct_get(agent: &Agent, path: &str) -> Result<String, NetError> {
+fn direct_get(agent: &Agent, path: &str, expect_array: bool) -> Result<String, NetError> {
     let url = format!("{}{}", DIRECT_BASE, path);
     let result = agent
         .get(&url)
@@ -170,17 +306,17 @@ fn direct_get(agent: &Agent, path: &str) -> Result<String, NetError> {
                     false,
                 ));
             }
-            let body = read_body(&mut resp).map_err(|e| {
+            let mut body = read_body(&mut resp).map_err(|e| {
                 NetError::new(
                     "direct_bad_body",
-                    format!("Сайт вернул некорректный ответ: {}.", e),
+                    format!("Сайт вернул некорректный ответ: {}.", e.message),
                     Some(status),
                     false,
                 )
             })?;
-            let normalized = body.trim_start_matches('\u{feff}').trim_start();
-            if is_expected_shape(path, normalized) {
-                Ok(normalized.to_string())
+            trim_bom_and_whitespace_in_place(&mut body, false);
+            if is_expected_shape(path, &body, expect_array) {
+                Ok(body)
             } else {
                 Err(NetError::new(
                     "direct_not_json",
@@ -207,65 +343,61 @@ fn direct_get(agent: &Agent, path: &str) -> Result<String, NetError> {
 /// With `X-Return-Format: text` the raw JSON arrives unchanged. If the header
 /// is ignored, Jina wraps the payload in a `Title:/URL Source:/Markdown Content:`
 /// envelope. Raw upstream errors (`404\nNOT FOUND`), HTML and Jina error objects
-/// are converted into typed [`NetError`]s. Both the JSON array shape and the
-/// `{"schedules": [...]}` wrapper are accepted.
-fn extract_relay_json(body: &str) -> Result<String, NetError> {
-    let trimmed = body.trim_start_matches('\u{feff}').trim();
-    let candidate: &str = if trimmed.starts_with('[') || trimmed.starts_with('{') {
-        trimmed
-    } else if let Some(pos) = trimmed.find("Markdown Content:") {
-        trimmed[pos + "Markdown Content:".len()..].trim_start()
-    } else {
-        trimmed
-    };
+/// are converted into typed [`NetError`]s. When `expect_array` is false, the
+/// `{"schedules": [...]}` wrapper is also accepted.
+fn extract_relay_json(mut body: String, expect_array: bool) -> Result<String, NetError> {
+    trim_bom_and_whitespace_in_place(&mut body, true);
+    if !body.starts_with('[') && !body.starts_with('{') {
+        if let Some(pos) = body.find("Markdown Content:") {
+            body.drain(..pos + "Markdown Content:".len());
+            trim_bom_and_whitespace_in_place(&mut body, true);
+        }
+    }
 
-    if candidate.starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<Value>(candidate) {
-            let is_schedules_wrapper = v
-                .get("schedules")
-                .map(|s| s.is_array())
-                .unwrap_or(false);
-            if is_schedules_wrapper {
-                return Ok(candidate.trim().to_string());
+    if body.starts_with('{') {
+        if is_schedules_wrapper(&body) {
+            if !expect_array {
+                return Ok(body);
             }
-            let data_missing_or_null = v.get("data").map(|d| d.is_null()).unwrap_or(true);
-            let has_code = v.get("code").is_some();
-            let has_error_text = v.get("readableMessage").is_some()
-                || v.get("name").is_some()
-                || v.get("message").is_some();
-            if has_code && data_missing_or_null && has_error_text {
-                let raw_code = v.get("code").and_then(|c| {
+            return Err(NetError::new(
+                "relay_bad_response",
+                "Резервный канал вернул неожиданный формат справочника адресов.",
+                Some(200),
+                false,
+            ));
+        }
+        if let Ok(probe) = serde_json::from_str::<RelayErrorProbe>(&body) {
+            let has_code = probe.code.is_some();
+            let has_error_text = probe.readable_message.is_some()
+                || probe.name.is_some()
+                || probe.message.is_some();
+            if has_code && has_error_text {
+                let raw_code = probe.code.as_ref().and_then(|c| {
                     c.as_i64()
                         .or_else(|| c.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
                 });
-                let status = raw_code.and_then(|code| {
-                    if (100..=599).contains(&code) {
-                        Some(code as u16)
-                    } else {
-                        // Jina assertion errors use codes like 42206 (= 422 + suffix).
-                        let family = (code / 100) as u16;
-                        (100..=599).contains(&family).then_some(family)
-                    }
-                });
-                let readable = v
-                    .get("readableMessage")
+                let status = raw_code.and_then(parse_relay_status_code);
+                let readable = probe
+                    .readable_message
+                    .as_ref()
                     .and_then(|m| m.as_str())
-                    .or_else(|| v.get("message").and_then(|m| m.as_str()))
+                    .or_else(|| probe.message.as_ref().and_then(|m| m.as_str()))
                     .unwrap_or("резервный канал вернул ошибку");
                 return Err(relay_error_from_code(status, readable));
             }
         }
     }
 
-    if candidate.starts_with('[') && is_json_container(candidate) {
-        Ok(candidate.trim().to_string())
+    if is_json_array(&body) {
+        Ok(body)
     } else {
         // Covers HTML error pages, `404\nNOT FOUND`, truncated JSON, etc.
+        let retryable = !is_obvious_error_body(&body);
         Err(NetError::new(
             "relay_bad_response",
             "Резервный канал вернул ответ неизвестного формата.",
             Some(200),
-            true,
+            retryable,
         ))
     }
 }
@@ -318,8 +450,17 @@ fn relay_error_from_code(status: Option<u16>, details: &str) -> NetError {
     }
 }
 
+fn relay_read_error(status: u16, err: BodyReadError) -> NetError {
+    NetError::new(
+        "relay_unavailable",
+        format!("Ошибка чтения ответа резервного канала: {}.", err.message),
+        Some(status),
+        err.retryable,
+    )
+}
+
 /// One relay attempt via r.jina.ai (returns the raw upstream JSON body).
-fn relay_get_once(agent: &Agent, path: &str) -> Result<String, NetError> {
+fn relay_get_once(agent: &Agent, path: &str, expect_array: bool) -> Result<String, NetError> {
     let url = format!("{}{}{}", RELAY_BASE, DIRECT_BASE, path);
     let result = agent
         .get(&url)
@@ -329,26 +470,18 @@ fn relay_get_once(agent: &Agent, path: &str) -> Result<String, NetError> {
     match result {
         Ok(mut resp) => {
             let status = resp.status().as_u16();
-            let body = read_body(&mut resp).map_err(|e| {
-                NetError::new(
-                    "relay_bad_response",
-                    format!("Ошибка чтения ответа резервного канала: {}.", e),
-                    Some(status),
-                    true,
-                )
-            })?;
+            let body = read_body(&mut resp).map_err(|e| relay_read_error(status, e))?;
             if (200..300).contains(&status) {
-                extract_relay_json(&body)
+                extract_relay_json(body, expect_array)
             } else {
                 let short: String = body.chars().take(160).collect();
                 Err(relay_error_from_code(Some(status), short.trim()))
             }
         }
         Err(err) => {
-            // A timeout already consumed the whole per-attempt budget; retrying
-            // it would double the worst-case wait. Fast connection failures are
-            // retried once.
-            let is_timeout = matches!(err, ureq::Error::Timeout(_));
+            // Timeouts, DNS/reachability errors, TLS and redirect failures are
+            // not worth retrying immediately.
+            let retryable = !is_non_retryable_transport_error(&err);
             Err(NetError::new(
                 "relay_unavailable",
                 format!(
@@ -356,21 +489,21 @@ fn relay_get_once(agent: &Agent, path: &str) -> Result<String, NetError> {
                     transport_error_text(&err)
                 ),
                 None,
-                !is_timeout,
+                retryable,
             ))
         }
     }
 }
 
-fn relay_get(agent: &Agent, path: &str) -> Result<String, NetError> {
-    let first = relay_get_once(agent, path);
+fn relay_get(agent: &Agent, path: &str, expect_array: bool) -> Result<String, NetError> {
+    let first = relay_get_once(agent, path, expect_array);
     match first {
         Ok(body) => Ok(body),
         Err(err) if err.retryable => {
             // One gentle retry for transient 5xx/transport errors only; 429 is
             // never retried immediately (the per-minute quota needs to reset).
             std::thread::sleep(Duration::from_millis(900));
-            relay_get_once(agent, path)
+            relay_get_once(agent, path, expect_array)
         }
         Err(err) => Err(err),
     }
@@ -446,7 +579,13 @@ fn pick_five(mut v: Vec<String>) -> [String; 5] {
 }
 
 fn reference_is_fresh(cache: &AppData) -> bool {
-    if cache.queues.is_empty() || cache.time_series.len() != 48 {
+    if cache.queues.is_empty()
+        || !cache
+            .queues
+            .iter()
+            .any(|q| q.queue_type == "sub" && q.type_id == 3)
+        || cache.time_series.len() != SLOT_COUNT
+    {
         return false;
     }
     let stamp = if cache.reference_fetched_at.trim().is_empty() {
@@ -466,11 +605,69 @@ fn reference_is_fresh(cache: &AppData) -> bool {
     }
 }
 
+fn serialize_cached_reference(cache: &AppData) -> Option<(String, String, String, String)> {
+    let city_list: Vec<_> = cache
+        .queues
+        .iter()
+        .filter(|q| q.queue_type == "city")
+        .collect();
+    let district_list: Vec<_> = cache
+        .queues
+        .iter()
+        .filter(|q| q.queue_type == "district")
+        .collect();
+    // Keep the GPV sub-queues plus any real "other"-type queues. Synthetic
+    // unknown queues (type_id = 0) are dropped so the next build can report
+    // them again instead of silently treating them as known catalog entries.
+    let sub_list: Vec<_> = cache
+        .queues
+        .iter()
+        .filter(|q| {
+            (q.queue_type == "sub" && q.type_id == 3)
+                || (q.queue_type == "other" && q.type_id > 0)
+        })
+        .collect();
+    if !cache.queues.iter().any(|q| q.queue_type == "sub" && q.type_id == 3)
+        || cache.time_series.len() != SLOT_COUNT
+    {
+        return None;
+    }
+    let city = serde_json::to_string(&city_list).ok()?;
+    let district = serde_json::to_string(&district_list).ok()?;
+    let sub = serde_json::to_string(&sub_list).ok()?;
+    let timeseries = serde_json::to_string(&cache.time_series).ok()?;
+    Some((city, district, sub, timeseries))
+}
+
+fn warm_bundle(
+    schedule: String,
+    transport: &str,
+    cached: Option<&AppData>,
+) -> Option<RawBundle> {
+    let cache = cached.filter(|c| reference_is_fresh(c))?;
+    let (city, district, sub, timeseries) = serialize_cached_reference(cache)?;
+    Some(RawBundle {
+        schedule,
+        city,
+        district,
+        sub,
+        timeseries,
+        transport: transport.to_string(),
+        reused_reference: true,
+    })
+}
+
 /// Converts low-level relay errors into concise, user-facing explanations.
 /// Technical details (DNS messages, TLS errors, status dumps) stay out of the UI.
 fn failure_prefix(err: NetError) -> NetError {
     match err.code {
         "rate_limited" => err,
+        "internal" => NetError::new(
+            "internal",
+            "Внутренняя ошибка при обработке данных. Повторите попытку позже.",
+            None,
+            false,
+        ),
         "relay_bad_response" | "direct_not_json" => NetError::new(
             "bad_response",
             "Сайт вернул неожиданный ответ, а резервный канал не смог его обработать. Повторите попытку позже.",
@@ -517,8 +714,12 @@ pub fn fetch_bundle(cached: Option<&AppData>) -> Result<RawBundle, NetError> {
     // 1. Direct origin first.
     let direct_results = {
         let ag = direct_agent.clone();
-        parallel(&paths, move |p| direct_get(&ag, p))
+        parallel(&paths, move |p| direct_get(&ag, p, p != PATH_SCHEDULE))
     };
+    let direct_schedule = direct_results
+        .first()
+        .and_then(|result| result.as_ref().ok())
+        .cloned();
     if let Ok(values) = join_or_first_error(direct_results) {
         let [schedule, city, district, sub, timeseries] = pick_five(values);
         return Ok(RawBundle {
@@ -532,71 +733,36 @@ pub fn fetch_bundle(cached: Option<&AppData>) -> Result<RawBundle, NetError> {
         });
     }
 
-    // 2. Relay with a warm cache: one request for the active schedule.
+    // A fresh direct schedule is already useful even if one of the four
+    // reference endpoints failed: combine it with a warm cached reference
+    // instead of spending a relay request (and risking a 429 failure).
+    if let Some(schedule) = direct_schedule {
+        if let Some(bundle) = warm_bundle(schedule, "direct", cached) {
+            return Ok(bundle);
+        }
+    }
+
+    // 2. Relay with a warm cache: validate and serialize the cached reference
+    // before spending a relay request on the active schedule.
     if let Some(cache) = cached.filter(|c| reference_is_fresh(c)) {
-        let schedule = relay_get(&relay_agent, PATH_SCHEDULE).map_err(failure_prefix)?;
-        let city_list: Vec<_> = cache
-            .queues
-            .iter()
-            .filter(|q| q.queue_type == "city")
-            .collect();
-        let district_list: Vec<_> = cache
-            .queues
-            .iter()
-            .filter(|q| q.queue_type == "district")
-            .collect();
-        let sub_list: Vec<_> = cache
-            .queues
-            .iter()
-            .filter(|q| q.queue_type == "sub")
-            .collect();
-        let city = serde_json::to_string(&city_list).map_err(|e| {
-            failure_prefix(NetError::new(
-                "internal",
-                format!("Не удалось использовать сохранённый справочник очередей: {}.", e),
-                None,
-                false,
-            ))
-        })?;
-        let district = serde_json::to_string(&district_list).map_err(|e| {
-            failure_prefix(NetError::new(
-                "internal",
-                format!("Не удалось использовать сохранённый справочник очередей: {}.", e),
-                None,
-                false,
-            ))
-        })?;
-        let sub = serde_json::to_string(&sub_list).map_err(|e| {
-            failure_prefix(NetError::new(
-                "internal",
-                format!("Не удалось использовать сохранённый справочник очередей: {}.", e),
-                None,
-                false,
-            ))
-        })?;
-        let timeseries = serde_json::to_string(&cache.time_series).map_err(|e| {
-            failure_prefix(NetError::new(
-                "internal",
-                format!("Не удалось использовать сохранённую сетку слотов: {}.", e),
-                None,
-                false,
-            ))
-        })?;
-        return Ok(RawBundle {
-            schedule,
-            city,
-            district,
-            sub,
-            timeseries,
-            transport: "relay".to_string(),
-            reused_reference: true,
-        });
+        if let Some((city, district, sub, timeseries)) = serialize_cached_reference(cache) {
+            let schedule = relay_get(&relay_agent, PATH_SCHEDULE, false).map_err(failure_prefix)?;
+            return Ok(RawBundle {
+                schedule,
+                city,
+                district,
+                sub,
+                timeseries,
+                transport: "relay".to_string(),
+                reused_reference: true,
+            });
+        }
     }
 
     // 3. Relay cold start: all five payloads in parallel.
     let relayed = {
         let ag = relay_agent.clone();
-        parallel(&paths, move |p| relay_get(&ag, p))
+        parallel(&paths, move |p| relay_get(&ag, p, p != PATH_SCHEDULE))
     };
     match join_or_first_error(relayed) {
         Ok(values) => {
@@ -615,29 +781,351 @@ pub fn fetch_bundle(cached: Option<&AppData>) -> Result<RawBundle, NetError> {
     }
 }
 
+fn validate_api_path(path: &str) -> bool {
+    path.starts_with("/api/")
+        && !path.contains("..")
+        && !path.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '@' | '\\' | '?' | '#')
+        })
+}
+
 /// Fetches a single JSON array endpoint (used by the address directory).
 /// Returns `(json_body, transport)` where transport is "direct" or "relay".
-pub fn fetch_api_array(path: &str) -> Result<(String, String), NetError> {
+pub(crate) fn fetch_api_array(path: &str) -> Result<(String, String), NetError> {
+    if !validate_api_path(path) {
+        return Err(NetError::new(
+            "bad_response",
+            "Некорректный путь запроса к справочнику адресов.",
+            None,
+            false,
+        ));
+    }
     let direct_agent = new_direct_agent();
     let relay_agent = new_relay_agent();
-    if let Ok(body) = direct_get(&direct_agent, path) {
-        if let Ok(Value::Array(_)) = serde_json::from_str::<Value>(&body) {
-            return Ok((body, "direct".to_string()));
+    if let Ok(body) = direct_get(&direct_agent, path, true) {
+        return Ok((body, "direct".to_string()));
+    }
+    match relay_get(&relay_agent, path, true) {
+        Ok(body) => Ok((body, "relay".to_string())),
+        Err(err) => Err(address_failure(err)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{QueueInfo, TimeSlot};
+    use std::io;
+
+    fn fresh_cache_with_queues(queues: Vec<QueueInfo>) -> AppData {
+        AppData {
+            schema_version: 1,
+            source: "https://off.energy.mk.ua/".to_string(),
+            fetched_at: Utc::now().to_rfc3339(),
+            transport: "relay".to_string(),
+            reference_fetched_at: Utc::now().to_rfc3339(),
+            revision_at: None,
+            today_kyiv: "2026-12-17".to_string(),
+            timezone: "Europe/Kyiv".to_string(),
+            queues,
+            time_series: (0..SLOT_COUNT)
+                .map(|i| TimeSlot {
+                    id: i as i64 + 1,
+                    start: "00:00".to_string(),
+                    end: "00:30".to_string(),
+                })
+                .collect(),
+            days: Vec::new(),
+            warnings: Vec::new(),
         }
     }
-    match relay_get(&relay_agent, path) {
-        Ok(body) => {
-            if let Ok(Value::Array(_)) = serde_json::from_str::<Value>(&body) {
-                Ok((body, "relay".to_string()))
-            } else {
-                Err(NetError::new(
-                    "relay_bad_response",
-                    "Резервный канал вернул неожиданный формат справочника адресов.",
-                    Some(200),
-                    false,
-                ))
-            }
+
+    #[test]
+    fn user_agent_tracks_cargo_pkg_version() {
+        assert!(USER_AGENT.starts_with(&format!("EnergyMK/{} ", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+    }
+
+    #[test]
+    fn parse_relay_status_code_checks_range_before_casting() {
+        assert_eq!(parse_relay_status_code(429), Some(429));
+        assert_eq!(parse_relay_status_code(42206), Some(422));
+        assert_eq!(parse_relay_status_code(6_593_600), None);
+        assert_eq!(parse_relay_status_code(-6_513_600), None);
+        assert_eq!(parse_relay_status_code(i64::MAX), None);
+        assert_eq!(parse_relay_status_code(i64::MIN), None);
+    }
+
+    #[test]
+    fn failure_prefix_preserves_internal_without_leaking_details() {
+        let err = failure_prefix(NetError::new(
+            "internal",
+            "serde_json secret stack detail",
+            None,
+            false,
+        ));
+        assert_eq!(err.code, "internal");
+        assert!(!err.retryable);
+        assert!(!err.message.contains("serde_json"));
+        assert!(!err.message.contains("secret"));
+    }
+
+    #[test]
+    fn read_and_transport_error_retryability_is_classified_accurately() {
+        assert!(!classify_read_error(&ureq::Error::Timeout(ureq::Timeout::RecvBody)).retryable);
+        assert!(!classify_read_error(&ureq::Error::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "timed out"
+        )))
+        .retryable);
+        assert!(!classify_read_error(&ureq::Error::BodyExceedsLimit(9_000_000)).retryable);
+        assert!(classify_read_error(&ureq::Error::Io(io::Error::new(
+            io::ErrorKind::ConnectionReset,
+            "reset"
+        )))
+        .retryable);
+
+        assert!(is_non_retryable_transport_error(&ureq::Error::HostNotFound));
+        assert!(is_non_retryable_transport_error(&ureq::Error::Tls("bad cert")));
+        let rustls_err = ureq::Error::Rustls(rustls::Error::General("bad cert".into()));
+        assert!(is_non_retryable_transport_error(&rustls_err));
+        assert_eq!(
+            transport_error_text(&rustls_err),
+            transport_error_text(&ureq::Error::Tls("bad cert"))
+        );
+        assert!(is_non_retryable_transport_error(&ureq::Error::TooManyRedirects));
+        assert!(is_non_retryable_transport_error(&ureq::Error::BodyExceedsLimit(1)));
+        assert!(is_non_retryable_transport_error(&ureq::Error::LargeResponseHeader(1, 2)));
+        assert!(is_non_retryable_transport_error(&ureq::Error::Timeout(
+            ureq::Timeout::Global
+        )));
+        for kind in [
+            io::ErrorKind::TimedOut,
+            io::ErrorKind::NotFound,
+            io::ErrorKind::AddrNotAvailable,
+            io::ErrorKind::NetworkUnreachable,
+            io::ErrorKind::HostUnreachable,
+        ] {
+            assert!(is_non_retryable_transport_error(&ureq::Error::Io(
+                io::Error::new(kind, "err")
+            )));
         }
-        Err(err) => Err(address_failure(err)),
+        assert!(!is_non_retryable_transport_error(&ureq::Error::ConnectionFailed));
+        assert!(!is_non_retryable_transport_error(&ureq::Error::Io(
+            io::Error::new(io::ErrorKind::ConnectionReset, "reset")
+        )));
+    }
+
+    #[test]
+    fn extract_relay_json_handles_error_objects_with_data_and_non_retryable_html_404() {
+        // Error object with non-null `data` must still be recognized.
+        let err = extract_relay_json(
+            r#"{"code":422,"data":{"reason":"bad"},"message":"upstream failed"}"#.to_string(),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "relay_bad_response");
+        assert_eq!(err.http_status, Some(422));
+        assert!(!err.retryable);
+
+        // Error object with overflowing numeric code must not wrap into HTTP 400.
+        let err = extract_relay_json(
+            r#"{"code":6593600,"name":"Weird","message":"bad"}"#.to_string(),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.http_status, None);
+        assert_eq!(err.code, "relay_unavailable");
+
+        // Schedule wrapper accepted only when expect_array == false.
+        let wrapped = r#"{"schedules":[]}"#.to_string();
+        assert_eq!(extract_relay_json(wrapped.clone(), false).unwrap(), wrapped);
+        let arr_err = extract_relay_json(wrapped, true).unwrap_err();
+        assert_eq!(arr_err.code, "relay_bad_response");
+        assert!(!arr_err.retryable);
+
+        // Obvious 200-OK HTML and 404 bodies are non-retryable.
+        for body in [
+            "<!DOCTYPE html><html><body>blocked</body></html>",
+            "<html><head></head></html>",
+            "Title: 404\nURL Source: x\nMarkdown Content:\n404\nNOT FOUND",
+            "404 Not Found",
+        ] {
+            let err = extract_relay_json(body.to_string(), true).unwrap_err();
+            assert_eq!(err.code, "relay_bad_response");
+            assert!(!err.retryable, "expected non-retryable for {:?}", body);
+        }
+
+        // Truncated JSON remains retryable.
+        let err = extract_relay_json("[{\"id\":1".to_string(), true).unwrap_err();
+        assert_eq!(err.code, "relay_bad_response");
+        assert!(err.retryable);
+
+        // BOM + markdown envelope trimmed properly in place.
+        let ok = extract_relay_json(
+            "\u{feff}Title: api\nMarkdown Content:\n  [1,2,3]  ".to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(ok, "[1,2,3]");
+    }
+
+    #[test]
+    fn reference_is_fresh_requires_sub_queue_with_type_id_3() {
+        let city_only = fresh_cache_with_queues(vec![QueueInfo {
+            id: 1,
+            name: "1".to_string(),
+            type_id: 1,
+            queue_type: "city".to_string(),
+            enabled: false,
+        }]);
+        assert!(!reference_is_fresh(&city_only));
+        assert!(serialize_cached_reference(&city_only).is_none());
+
+        let mismatched_type = fresh_cache_with_queues(vec![QueueInfo {
+            id: 2,
+            name: "1.1".to_string(),
+            type_id: 1,
+            queue_type: "sub".to_string(),
+            enabled: false,
+        }]);
+        assert!(!reference_is_fresh(&mismatched_type));
+        assert!(serialize_cached_reference(&mismatched_type).is_none());
+
+        let valid = fresh_cache_with_queues(vec![QueueInfo {
+            id: 14,
+            name: "1.1".to_string(),
+            type_id: 3,
+            queue_type: "sub".to_string(),
+            enabled: true,
+        }]);
+        assert!(reference_is_fresh(&valid));
+        assert!(serialize_cached_reference(&valid).is_some());
+    }
+
+    #[test]
+    fn relay_read_errors_are_network_not_bad_response() {
+        let timeout = relay_read_error(
+            200,
+            classify_read_error(&ureq::Error::Timeout(ureq::Timeout::RecvBody)),
+        );
+        assert_eq!(timeout.code, "relay_unavailable");
+        assert!(!timeout.retryable);
+        assert_eq!(failure_prefix(timeout.clone()).code, "network");
+        assert_eq!(address_failure(timeout).code, "network");
+
+        let too_large = relay_read_error(
+            200,
+            classify_read_error(&ureq::Error::BodyExceedsLimit(9_000_000)),
+        );
+        assert_eq!(too_large.code, "relay_unavailable");
+        assert!(!too_large.retryable);
+        assert_eq!(failure_prefix(too_large).code, "network");
+    }
+
+    #[test]
+    fn warm_bundle_uses_direct_schedule_and_preserves_other_queues() {
+        let valid = fresh_cache_with_queues(vec![
+            QueueInfo {
+                id: 14,
+                name: "1.1".to_string(),
+                type_id: 3,
+                queue_type: "sub".to_string(),
+                enabled: true,
+            },
+            QueueInfo {
+                id: 50,
+                name: "NewType".to_string(),
+                type_id: 4,
+                queue_type: "other".to_string(),
+                enabled: true,
+            },
+        ]);
+        let bundle = warm_bundle("[]".to_string(), "direct", Some(&valid))
+            .expect("fresh cache plus direct schedule must build a warm bundle");
+        assert_eq!(bundle.schedule, "[]");
+        assert_eq!(bundle.transport, "direct");
+        assert!(bundle.reused_reference);
+        assert!(bundle.sub.contains("NewType"), "other queue must survive warm cache: {}", bundle.sub);
+
+        let mut stale = valid.clone();
+        stale.reference_fetched_at = "2000-01-01T00:00:00Z".to_string();
+        assert!(warm_bundle("[]".to_string(), "direct", Some(&stale)).is_none());
+
+        let city_only = fresh_cache_with_queues(vec![QueueInfo {
+            id: 1,
+            name: "1".to_string(),
+            type_id: 1,
+            queue_type: "city".to_string(),
+            enabled: true,
+        }]);
+        assert!(warm_bundle("[]".to_string(), "direct", Some(&city_only)).is_none());
+        assert!(warm_bundle("[]".to_string(), "direct", None).is_none());
+    }
+
+    #[test]
+    fn warm_cache_roundtrip_preserves_partial_nonstandard_time_series_mapping() {
+        use crate::domain::build_app_data;
+        use chrono::TimeZone;
+
+        let q3 = r#"[{"id":27,"name":"6.2","type_id":3,"enabled":1}]"#;
+        let ts = r#"[{"id":5,"start":"00:00:00","end":"00:30:00"}]"#;
+        let schedule = r#"[{"id":1,"from":"2026-12-16T22:00:00Z","series":[{"id":1,"outage_schedule_id":1,"time_series_id":5,"outage_queue_id":27,"type":"OFF"}]}]"#;
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 9, 0, 0).unwrap();
+        let first = build_app_data(schedule, "[]", "[]", q3, ts, "relay", now, None).unwrap();
+        assert_eq!(first.time_series[0].id, 5);
+        let first_statuses = &first
+            .day("2026-12-17")
+            .unwrap()
+            .queues
+            .iter()
+            .find(|q| q.queue_id == 27)
+            .unwrap()
+            .statuses;
+        assert_eq!(first_statuses[0], crate::model::Status::Off);
+        assert!(first_statuses[1..].iter().all(|s| *s == crate::model::Status::On));
+
+        let (city, district, sub, timeseries) =
+            serialize_cached_reference(&first).expect("cache serializes");
+        let second = build_app_data(
+            schedule,
+            &city,
+            &district,
+            &sub,
+            &timeseries,
+            "relay",
+            now,
+            Some(&first.fetched_at),
+        )
+        .unwrap();
+        assert_eq!(second.time_series, first.time_series);
+        let statuses = &second
+            .day("2026-12-17")
+            .unwrap()
+            .queues
+            .iter()
+            .find(|q| q.queue_id == 27)
+            .unwrap()
+            .statuses;
+        assert_eq!(statuses[0], crate::model::Status::Off);
+        assert!(statuses[1..].iter().all(|s| *s == crate::model::Status::On));
+    }
+
+    #[test]
+    fn validate_api_path_blocks_traversal_and_special_chars() {
+        assert!(validate_api_path("/api/addr/filii"));
+        assert!(validate_api_path("/api/addr/dom/42/outage-queue"));
+        for bad in [
+            "/other/api/addr/filii",
+            "/api/addr/../secret",
+            "/api/addr/filii?x=1",
+            "/api/addr/filii#frag",
+            "/api/addr/filii@evil",
+            "/api/addr\\filii",
+            "/api/addr/filii with space",
+            "/api/addr/filii\nnewline",
+        ] {
+            assert!(!validate_api_path(bad), "expected reject for {:?}", bad);
+        }
     }
 }

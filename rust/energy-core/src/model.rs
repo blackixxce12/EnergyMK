@@ -23,7 +23,7 @@ impl Status {
             "ON" | "ENABLE" => Some(Status::On),
             "OFF" => Some(Status::Off),
             "SURE_OFF" => Some(Status::SureOff),
-            "PROBABLY_OFF" => Some(Status::ProbablyOff),
+            "PROBABLY_OFF" | "POSSIBLE_OUTAGE" => Some(Status::ProbablyOff),
             _ => None,
         }
     }

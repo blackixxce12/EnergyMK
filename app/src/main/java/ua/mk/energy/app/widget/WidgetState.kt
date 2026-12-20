@@ -1,6 +1,7 @@
 package ua.mk.energy.app.widget
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -91,6 +92,22 @@ internal object WidgetSnapshots {
         }
     }
 
+    fun putIfAbsent(appWidgetId: Int, snapshot: ScheduleGridSnapshot): ScheduleGridSnapshot {
+        synchronized(this) {
+            grids[appWidgetId]?.let { return it }
+            grids = grids + (appWidgetId to snapshot)
+            return snapshot
+        }
+    }
+
+    fun putGridIfAbsent(snapshot: ScheduleGridSnapshot): ScheduleGridSnapshot {
+        synchronized(this) {
+            grid?.let { return it }
+            grid = snapshot
+            return snapshot
+        }
+    }
+
     fun get(appWidgetId: Int): ScheduleGridSnapshot? = grids[appWidgetId]
 
     fun remove(appWidgetId: Int) {
@@ -134,8 +151,9 @@ internal fun resolveSelectedSubQueue(prefs: UserPrefs, data: AppData): QueueInfo
 
 /**
  * Resolves the sub-queue of an address profile: stored queue id first, then
- * queue name, then the default "6.2", then the first sub-queue. Returns null
- * only when the data has no sub-queues at all.
+ * queue name. Returns null when the profile targets a queue that is not a
+ * sub-queue in [data]; only uninitialized legacy profiles (`queueId == 0L` and
+ * blank `queueName`) fall back to the default "6.2" or first sub-queue.
  */
 internal fun resolveProfileSubQueue(profile: AddressProfile, data: AppData): QueueInfo? {
     val sub = data.subQueues()
@@ -143,7 +161,13 @@ internal fun resolveProfileSubQueue(profile: AddressProfile, data: AppData): Que
     if (profile.queueId > 0L) {
         sub.firstOrNull { it.id == profile.queueId }?.let { return it }
     }
-    sub.firstOrNull { it.name == profile.queueName }?.let { return it }
+    val targetName = profile.queueName.trim()
+    if (targetName.isNotEmpty()) {
+        sub.firstOrNull { it.name == targetName }?.let { return it }
+    }
+    if (profile.queueId > 0L || targetName.isNotEmpty()) {
+        return null
+    }
     sub.firstOrNull { it.name == UserPrefs.DEFAULT_QUEUE }?.let { return it }
     return sub.firstOrNull()
 }
@@ -182,8 +206,9 @@ internal fun resolveWidgetState(
     envelope: Envelope?,
     nowMs: Long = System.currentTimeMillis(),
     config: WidgetConfig = WidgetConfig(),
+    strings: AppStrings = AppStrings.forLanguage(context, prefs.language),
 ): WidgetState {
-    val s = AppStrings.forLanguage(context, prefs.language)
+    val s = strings
     val now = KyivTime.now(nowMs)
     val safeConfig = config.sanitized()
     val profile = safeConfig.targetProfileId?.let { prefs.profileById(it) } ?: prefs.activeProfile()
@@ -283,11 +308,15 @@ internal data class WidgetInputs(
 internal suspend fun loadWidgetInputs(app: EnergyApplication): WidgetInputs {
     val prefs = try {
         app.preferences.flow.first()
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         UserPrefs()
     }
     val envelope = try {
         withContext(Dispatchers.IO) { app.repository.loadCache() }
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         null
     }
@@ -327,9 +356,9 @@ internal fun buildGridSnapshot(state: WidgetState): ScheduleGridSnapshot {
     for (i in 0 until Statuses.SLOT_COUNT) {
         val slot = data.timeSeries.getOrNull(i)
         val start = slot?.start?.takeIf { it.isNotBlank() }
-            ?: KyivTime.formatMinutesOfDay(i * Statuses.SLOT_MINUTES)
+            ?: KyivTime.formatSlotBoundaryMinutes(i * Statuses.SLOT_MINUTES)
         val end = slot?.end?.takeIf { it.isNotBlank() }
-            ?: KyivTime.formatMinutesOfDay((i + 1) * Statuses.SLOT_MINUTES)
+            ?: KyivTime.formatSlotBoundaryMinutes((i + 1) * Statuses.SLOT_MINUTES)
         val nowSuffix = if (i == nowSlot) s.slotA11yNowSuffix else ""
         descriptions.add(s.slotA11y(start, end, statusFullLabel(s, normalized[i]), nowSuffix))
     }

@@ -17,7 +17,12 @@
     <string name="an_longest_cross">з %1$s %2$s до %3$s %4$s</string>
     <string name="an_dynamics_title">Динаміка відключень за днями</string>
     <string name="an_dynamics_subtitle">Підтверджені відключення за днями відносно дня з найбільшою тривалістю</string>
-    <string name="an_dynamics_windows">%1$d вікон</string>
+    <plurals name="an_dynamics_windows">
+        <item quantity="one">%1$d вікно</item>
+        <item quantity="few">%1$d вікна</item>
+        <item quantity="many">%1$d вікон</item>
+        <item quantity="other">%1$d вікон</item>
+    </plurals>
     <string name="an_dynamics_light">світло %1$s · можливо %2$s</string>
     <string name="an_dynamics_note">Стрибки можливі через різні опубліковані графіки</string>
     <string name="an_disclaimer_title">Це не дані лічильника</string>

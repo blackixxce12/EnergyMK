@@ -55,9 +55,9 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema version 1 is the initial history layout; rebuild for any future bump.
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_VERSIONS")
-        onCreate(db)
+        // Keep DB_VERSION = 1 until explicit, version-preserving migrations
+        // (ALTER TABLE / copy-into-new-table) are added for each version step.
+        // Never drop stored history on upgrade.
     }
 
     /**
@@ -70,8 +70,8 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         data: AppData,
         capturedAtMs: Long = System.currentTimeMillis(),
     ): List<NewHistoryVersion> {
-        val subQueues = data.subQueues()
-        val scheduledDays = data.days.filter { it.hasSchedule }
+        val subQueues = data.subQueues().distinctBy { it.id }
+        val scheduledDays = data.days.filter { it.hasSchedule }.distinctBy { it.date }
         if (scheduledDays.isEmpty()) return emptyList()
         if (subQueues.isEmpty() && scheduledDays.all { it.queues.isEmpty() }) return emptyList()
 
@@ -147,7 +147,7 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         readableDatabase.rawQuery(
             "SELECT $ALL_COLUMNS FROM $TABLE_VERSIONS " +
                 "WHERE $COL_QUEUE_ID = ? AND $COL_DATE = ? " +
-                "ORDER BY $COL_CAPTURED_AT ASC, $COL_ID ASC",
+                "ORDER BY $COL_ID ASC",
             arrayOf(queueId.toString(), date),
         ).use { cursor ->
             while (cursor.moveToNext()) result += readVersion(cursor)
@@ -204,7 +204,7 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         db.rawQuery(
             "SELECT $ALL_COLUMNS FROM $TABLE_VERSIONS " +
                 "WHERE $COL_QUEUE_ID = ? AND $COL_DATE = ? " +
-                "ORDER BY $COL_CAPTURED_AT DESC, $COL_ID DESC LIMIT 1",
+                "ORDER BY $COL_ID DESC LIMIT 1",
             arrayOf(queueId.toString(), date),
         ).use { cursor ->
             return if (cursor.moveToFirst()) readVersion(cursor) else null
@@ -212,12 +212,21 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun prune(db: SQLiteDatabase, nowMs: Long) {
-        // Keep at most the MAX_VERSIONS newest rows.
+        // Keep at most the MAX_VERSIONS newest rows by insertion order.
         db.execSQL(
             "DELETE FROM $TABLE_VERSIONS WHERE $COL_ID NOT IN (" +
                 "SELECT $COL_ID FROM $TABLE_VERSIONS " +
-                "ORDER BY $COL_CAPTURED_AT DESC, $COL_ID DESC LIMIT $MAX_VERSIONS)",
+                "ORDER BY $COL_ID DESC LIMIT $MAX_VERSIONS)",
         )
+        // Guard age-based deletion against backward clock skew / jumps: if nowMs
+        // precedes the newest recorded timestamp, skip deleting by cutoff.
+        val maxCapturedAt = db.rawQuery(
+            "SELECT MAX($COL_CAPTURED_AT) FROM $TABLE_VERSIONS",
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+        }
+        if (maxCapturedAt == null || nowMs < maxCapturedAt) return
         // Drop rows captured more than RETENTION_DAYS days before this observation.
         val cutoff = nowMs - RETENTION_MS
         db.delete(TABLE_VERSIONS, "$COL_CAPTURED_AT < ?", arrayOf(cutoff.toString()))

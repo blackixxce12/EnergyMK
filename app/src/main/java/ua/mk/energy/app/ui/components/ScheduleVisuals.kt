@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -81,8 +83,10 @@ fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>): List<StatusSpa
         result += StatusSpan(
             startIndex = start,
             endIndex = lastIndex,
-            start = timeSeries.getOrNull(start)?.start ?: "00:00",
-            end = timeSeries.getOrNull(lastIndex)?.end ?: "00:00",
+            start = timeSeries.getOrNull(start)?.start
+                ?: KyivTime.formatSlotBoundaryMinutes(start * Statuses.SLOT_MINUTES),
+            end = timeSeries.getOrNull(lastIndex)?.end
+                ?: KyivTime.formatSlotBoundaryMinutes((lastIndex + 1) * Statuses.SLOT_MINUTES),
             category = currentCategory,
             rawCode = raw,
             minutes = (endExclusive - start) * Statuses.SLOT_MINUTES,
@@ -211,29 +215,31 @@ private fun DaySlotTile(
     val visual = statusVisual(code)
     val shape = RoundedCornerShape(10.dp)
     val slot = timeSeries.getOrNull(index)
-    val start = slot?.start ?: KyivTime.formatMinutesOfDay(index * 30)
-    val end = slot?.end ?: KyivTime.formatMinutesOfDay(index * 30 + 30)
+    val start = slot?.start ?: KyivTime.formatSlotBoundaryMinutes(index * 30)
+    val end = slot?.end ?: KyivTime.formatSlotBoundaryMinutes(index * 30 + 30)
     val borderColor = if (isNow) MaterialTheme.colorScheme.primary else visual.accent.copy(alpha = 0.45f)
     val borderWidth = if (isNow) 2.dp else 1.dp
     Surface(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 58.dp)
-            .clearAndSetSemantics {
-                contentDescription = s.slotA11y(
-                    start,
-                    end,
-                    statusFullLabel(s, code),
-                    if (isNow) s.slotA11yNowSuffix else "",
-                )
-            },
+            .semantics { role = Role.Button },
         shape = shape,
         color = visual.container,
         contentColor = visual.onContainer,
         border = BorderStroke(borderWidth, borderColor),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 8.dp),
+            modifier = Modifier
+                .padding(horizontal = 2.dp, vertical = 8.dp)
+                .clearAndSetSemantics {
+                    contentDescription = s.slotA11y(
+                        start,
+                        end,
+                        statusFullLabel(s, code),
+                        if (isNow) s.slotA11yNowSuffix else "",
+                    )
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -269,6 +275,7 @@ fun StackedStatusBar(
     probablyMinutes: Int,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 18.dp,
+    contentDescription: String? = null,
 ) {
     val colors = LocalEnergyStatusColors.current
     val density = LocalDensity.current
@@ -278,10 +285,16 @@ fun StackedStatusBar(
         if (offMinutes > 0) add(Triple(offMinutes, colors.off, false))
         if (probablyMinutes > 0) add(Triple(probablyMinutes, colors.probablyStripe, true))
     }
+    val semanticsModifier = if (contentDescription != null) {
+        Modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        Modifier
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(height),
+            .height(height)
+            .then(semanticsModifier),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         segments.forEach { (minutes, color, striped) ->
@@ -362,6 +375,7 @@ private fun CompareBlockCard(
     }
 
     val fontScale = LocalDensity.current.fontScale
+    val stackBadge = fontScale >= 1.5f
     val badgeBoxWidth = (18f + 30f * fontScale).dp
 
     EnergyCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
@@ -389,7 +403,9 @@ private fun CompareBlockCard(
         Spacer(Modifier.height(10.dp))
         // Hour axis: 6 hour columns aligned with the cells below.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(badgeBoxWidth + 8.dp))
+            if (!stackBadge) {
+                Spacer(Modifier.width(badgeBoxWidth + 8.dp))
+            }
             Row(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -417,34 +433,54 @@ private fun CompareBlockCard(
                 block.range,
                 describeStatuses(s, statuses, timeSeries, start, endExclusive),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clearAndSetSemantics { contentDescription = rowDescription },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.width(badgeBoxWidth), contentAlignment = Alignment.CenterStart) {
-                    QueueBadge(queue.name, modifier = Modifier.widthIn(max = badgeBoxWidth))
-                }
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+            if (stackBadge) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clearAndSetSemantics { contentDescription = rowDescription },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    for (h in 0 until 6) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(1.dp),
-                        ) {
-                            for (half in 0 until 2) {
-                                val code = blockStatuses.getOrElse(h * 2 + half) { Statuses.ON }
-                                CompareCell(code = code, modifier = Modifier.weight(1f))
-                            }
-                        }
+                    QueueBadge(queue.name)
+                    CompareSixHourBar(blockStatuses = blockStatuses, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clearAndSetSemantics { contentDescription = rowDescription },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.width(badgeBoxWidth), contentAlignment = Alignment.CenterStart) {
+                        QueueBadge(queue.name, modifier = Modifier.widthIn(max = badgeBoxWidth))
                     }
+                    Spacer(Modifier.width(8.dp))
+                    CompareSixHourBar(blockStatuses = blockStatuses, modifier = Modifier.weight(1f))
                 }
             }
-            if (qi != result.queues.lastIndex) Spacer(Modifier.height(6.dp))
+            if (qi != result.queues.lastIndex) Spacer(Modifier.height(if (stackBadge) 10.dp else 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun CompareSixHourBar(
+    blockStatuses: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (h in 0 until 6) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                for (half in 0 until 2) {
+                    val code = blockStatuses.getOrElse(h * 2 + half) { Statuses.ON }
+                    CompareCell(code = code, modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -483,11 +519,11 @@ private fun CompareCell(code: String, modifier: Modifier = Modifier) {
                 }
             }
         }
-        androidx.compose.material3.Icon(
-            painter = painterResource(icon),
+        MsIcon(
+            icon = icon,
             contentDescription = null,
-            tint = visual.accent,
             modifier = Modifier.size(13.dp),
+            tint = visual.accent,
         )
     }
 }

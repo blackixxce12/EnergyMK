@@ -614,3 +614,195 @@ fn reference_fetched_at_survives_partial_refresh_metadata() {
     assert_eq!(data.reference_fetched_at, "2026-12-17T03:00:00.000Z");
     assert_eq!(data.fetched_at, "2026-12-17T09:00:00.000Z");
 }
+
+#[test]
+fn app_version_matches_package_version() {
+    assert_eq!(energy_core::APP_VERSION, "1.2.0");
+}
+
+#[test]
+fn possible_outage_status_maps_to_probably_off_without_unknown_warning() {
+    let schedules = json!([{
+        "id": 229,
+        "from": "2026-12-19T22:00:00.000000Z",
+        "series": [
+            entry(27, 1, "POSSIBLE_OUTAGE"),
+            entry(27, 2, "POSSIBLE_OUTAGE")
+        ]
+    }]);
+    let data = build_with(schedules, "2026-12-20T09:00:00Z");
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 0), Status::ProbablyOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 1), Status::ProbablyOff);
+    assert!(
+        data.warnings.iter().all(|w| !w.contains("POSSIBLE_OUTAGE")),
+        "POSSIBLE_OUTAGE must not be reported as unknown: {:?}",
+        data.warnings
+    );
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 2), Status::On);
+}
+
+#[test]
+fn all_invalid_time_series_falls_back_to_standard_grid_with_mapping() {
+    let (q1, q2, q3) = queues_json();
+    let ts = json!([
+        {"id": 1, "start": "bad", "end": "bad"},
+        {"id": 2, "start": "01:15:00", "end": "01:45:00"}
+    ])
+    .to_string();
+    let schedules = json!([{
+        "id": 1,
+        "from": "2026-12-16T22:00:00Z",
+        "series": [entry(27, 1, "OFF")]
+    }])
+    .to_string();
+    let data = build_app_data(
+        &schedules,
+        &q1,
+        &q2,
+        &q3,
+        &ts,
+        "relay",
+        utc("2026-12-17T09:00:00Z"),
+        None,
+    )
+    .unwrap();
+    let day = data.day("2026-12-17").expect("standard fallback day exists");
+    assert!(day.has_schedule);
+    assert_eq!(status_of(&data, "2026-12-17", "6.2", 0), Status::Off);
+    assert_eq!(data.time_series.len(), SLOT_COUNT);
+    assert_eq!(data.time_series[0].id, 1);
+}
+
+#[test]
+fn duplicate_time_series_ids_are_rejected_with_warning_and_first_wins() {
+    let (q1, q2, q3) = queues_json();
+    let ts = json!([
+        {"id": 100, "start": "00:00:00", "end": "00:30:00"},
+        {"id": 100, "start": "00:30:00", "end": "01:00:00"},
+        {"id": 1, "start": "01:00:00", "end": "01:30:00"}
+    ])
+    .to_string();
+    let schedules = json!([{
+        "id": 1,
+        "from": "2026-12-16T22:00:00Z",
+        "series": [entry(27, 100, "OFF")]
+    }])
+    .to_string();
+    let data = build_app_data(
+        &schedules,
+        &q1,
+        &q2,
+        &q3,
+        &ts,
+        "relay",
+        utc("2026-12-17T09:00:00Z"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(status_of(&data, "2026-12-17", "6.2", 0), Status::Off);
+    assert_eq!(status_of(&data, "2026-12-17", "6.2", 1), Status::On);
+    let unique: std::collections::HashSet<i64> = data.time_series.iter().map(|s| s.id).collect();
+    assert_eq!(unique.len(), SLOT_COUNT);
+    assert!(data
+        .warnings
+        .iter()
+        .any(|w| w.contains("некорректных или повторяющихся записей: 1")));
+}
+
+#[test]
+fn time_series_rejects_bad_seconds_and_off_grid_minutes_and_skips_nonstandard_fallback_ids() {
+    let (q1, q2, q3) = queues_json();
+    let now = utc("2026-12-17T09:00:00Z");
+
+    // sec == 60 and mm == 15 are invalid; standard row id=1 still identifies standard grid.
+    let ts_bad = json!([
+        {"id": 1, "start": "00:00:00", "end": "00:30:00"},
+        {"id": 2, "start": "00:30:60", "end": "01:00:00"},
+        {"id": 3, "start": "01:15:00", "end": "01:45:00"}
+    ])
+    .to_string();
+    let data = build_app_data("[]", &q1, &q2, &q3, &ts_bad, "relay", now, None).unwrap();
+    assert!(data
+        .warnings
+        .iter()
+        .any(|w| w.contains("некорректных или повторяющихся записей: 2")));
+
+    // Non-standard ids (100, 101): fallback id=3 must NOT be inserted into index_map.
+    let ts_shifted = json!([
+        {"id": 100, "start": "00:00:00", "end": "00:30:00"},
+        {"id": 101, "start": "00:30:00", "end": "01:00:00"}
+    ])
+    .to_string();
+    let schedules = json!([{
+        "id": 1,
+        "from": "2026-12-16T22:00:00Z",
+        "series": [
+            {"id": 1, "outage_schedule_id": 1, "time_series_id": 3, "outage_queue_id": 27, "type": "OFF"}
+        ]
+    }])
+    .to_string();
+    let shifted = build_app_data(&schedules, &q1, &q2, &q3, &ts_shifted, "relay", now, None).unwrap();
+    assert!(!shifted.day("2026-12-17").unwrap().has_schedule);
+    assert!(shifted.warnings.iter().any(|w| w.contains("Пропущено расписаний")));
+}
+
+#[test]
+fn revision_at_ignores_invalid_slot_entries_and_skipped_schedules() {
+    let (q1, q2, q3) = queues_json();
+    let now = utc("2026-12-17T09:00:00Z");
+    let ts = series_json();
+    let schedules = json!([
+        {
+            "id": 1,
+            "from": "2026-12-16T22:00:00Z",
+            "series": [
+                {
+                    "id": 1, "outage_schedule_id": 1, "time_series_id": 1,
+                    "outage_queue_id": 27, "type": "OFF",
+                    "updated_at": "2026-12-17T01:00:00.000Z"
+                },
+                {
+                    "id": 2, "outage_schedule_id": 1, "time_series_id": 999,
+                    "outage_queue_id": 27, "type": "OFF",
+                    "updated_at": "2026-12-17T08:00:00.000Z"
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "from": "2026-12-17T22:00:00Z",
+            "series": [
+                {
+                    "id": 3, "outage_schedule_id": 2, "time_series_id": 0,
+                    "outage_queue_id": 27, "type": "OFF",
+                    "updated_at": "2026-12-17T09:00:00.000Z"
+                }
+            ]
+        }
+    ])
+    .to_string();
+    let data = build_app_data(&schedules, &q1, &q2, &q3, &ts, "relay", now, None).unwrap();
+    assert_eq!(data.revision_at.as_deref(), Some("2026-12-17T01:00:00.000Z"));
+}
+
+#[test]
+fn unknown_status_label_in_warning_is_capped_at_32_chars() {
+    let long_kind = "STATUS_".to_string() + &"X".repeat(120);
+    let schedules = json!([{
+        "id": 1,
+        "from": "2026-12-16T22:00:00Z",
+        "series": [entry(27, 1, &long_kind)]
+    }]);
+    let data = build_with(schedules, "2026-12-17T09:00:00Z");
+    let warning = data
+        .warnings
+        .iter()
+        .find(|w| w.contains("Неизвестный тип статуса"))
+        .expect("unknown status warning present");
+    assert!(!warning.contains(&long_kind));
+    let start = warning.find('«').unwrap() + '«'.len_utf8();
+    let end = warning.find('»').unwrap();
+    let label = &warning[start..end];
+    assert!(label.chars().count() <= 32, "label len={}", label.chars().count());
+    assert!(label.ends_with('…'));
+}

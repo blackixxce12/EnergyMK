@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import ua.mk.energy.app.BuildConfig
 import ua.mk.energy.app.EnergyApplication
 import ua.mk.energy.app.R
 import ua.mk.energy.app.core.AppData
@@ -26,7 +27,6 @@ import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.notifications.EnergyNotifications
 import ua.mk.energy.app.notifications.profileDisplayName
 import ua.mk.energy.app.notifications.resolveProfileQueue
-import ua.mk.energy.app.tile.EnergyTileService
 import ua.mk.energy.app.ui.util.KyivTime
 import ua.mk.energy.app.widget.WidgetUpdater
 
@@ -46,12 +46,25 @@ object BackgroundEngine {
 
     data class MonitorSnapshot(val body: String, val shouldContinue: Boolean)
 
-    private const val APP_VERSION = "1.1.0"
+    private data class ForegroundDispatchKey(
+        val slotKey: String,
+        val fetchedAt: String?,
+        val revisionAt: String?,
+        val activeProfileId: String,
+        val language: String,
+        val notificationsEnabled: Boolean,
+        val mode: String,
+    )
+
     private const val FRESH_CACHE_WINDOW_MS = 5 * 60 * 1000L
     private const val FOREGROUND_REFRESH_AGE_MS = 10 * 60 * 1000L
+    private const val MAX_CLOCK_SKEW_MS = 5 * 60 * 1000L
     private const val RUNTIME_PREFS = "energy_bg_runtime"
     private const val KEY_LAST_SLOT = "last_slot_key"
     private const val KEY_LAST_ATTEMPT = "last_attempt_ms"
+
+    @Volatile
+    private var lastForegroundDispatch: ForegroundDispatchKey? = null
 
     /**
      * Refreshes the schedule when needed (or always with [force]) and runs the
@@ -78,8 +91,9 @@ object BackgroundEngine {
             null
         }
         val fetchedMs = KyivTime.parseIsoMillis(previous?.fetchedAt)
-        val cacheFresh = previous != null && fetchedMs != null &&
-            startedMs - fetchedMs < FRESH_CACHE_WINDOW_MS
+        val ageMs = fetchedMs?.let { startedMs - it }
+        val cacheFresh = previous != null && ageMs != null &&
+            ageMs in -MAX_CLOCK_SKEW_MS until FRESH_CACHE_WINDOW_MS
 
         var current: AppData? = null
         var ok = false
@@ -90,9 +104,30 @@ object BackgroundEngine {
         if (force || !cacheFresh) {
             val startedAt = System.currentTimeMillis()
             var failure: Throwable? = null
+            var reusedFreshCache: AppData? = null
             val result: Envelope? = try {
                 withContext(Dispatchers.IO) {
-                    RefreshGate.mutex.withLock { app.repository.refresh() }
+                    RefreshGate.mutex.withLock {
+                        if (!force) {
+                            val latest = try {
+                                app.repository.loadCache().takeIf { it.ok }?.data
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            val latestFetchedMs = KyivTime.parseIsoMillis(latest?.fetchedAt)
+                            val checkNowMs = System.currentTimeMillis()
+                            val latestAgeMs = latestFetchedMs?.let { checkNowMs - it }
+                            if (latest != null && latestAgeMs != null &&
+                                latestAgeMs in -MAX_CLOCK_SKEW_MS until FRESH_CACHE_WINDOW_MS
+                            ) {
+                                reusedFreshCache = latest
+                                return@withLock null
+                            }
+                        }
+                        app.repository.refresh()
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -102,9 +137,28 @@ object BackgroundEngine {
             }
             val finishedAt = System.currentTimeMillis()
             val durationMs = (finishedAt - startedAt).coerceAtLeast(0L)
+            val reused = reusedFreshCache
             val freshData = if (result != null && result.ok) result.data else null
 
-            if (result != null && freshData != null) {
+            if (reused != null) {
+                // Another refresh populated a fresh cache while we waited for the gate.
+                current = reused
+                ok = true
+                refreshed = false
+                try {
+                    EnergyNotifications.evaluateBackground(
+                        context = app,
+                        previous = reused,
+                        current = reused,
+                        newVersions = emptyList(),
+                        nowMs = System.currentTimeMillis(),
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Notification evaluation is best effort.
+                }
+            } else if (result != null && freshData != null) {
                 recordDiagnostics(
                     app,
                     RefreshAttempt(
@@ -119,7 +173,7 @@ object BackgroundEngine {
                         fetchedAt = freshData.fetchedAt,
                         revisionAt = freshData.revisionAt,
                         warningsCount = freshData.warnings.size,
-                        appVersion = APP_VERSION,
+                        appVersion = BuildConfig.VERSION_NAME,
                     ),
                 )
                 val changes = recordHistory(app, freshData, finishedAt)
@@ -141,8 +195,15 @@ object BackgroundEngine {
                 }
                 if (changes.isNotEmpty()) {
                     try {
+                        val latestPrefs = try {
+                            app.preferences.flow.first()
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            prefs
+                        }
                         withContext(Dispatchers.IO) {
-                            CalendarSyncManager.autoSyncIfNeeded(app, prefs, freshData)
+                            CalendarSyncManager.autoSyncIfNeeded(app, latestPrefs, freshData)
                         }
                     } catch (ce: CancellationException) {
                         throw ce
@@ -165,7 +226,7 @@ object BackgroundEngine {
                         fetchedAt = previous?.fetchedAt,
                         revisionAt = previous?.revisionAt,
                         warningsCount = 0,
-                        appVersion = APP_VERSION,
+                        appVersion = BuildConfig.VERSION_NAME,
                     ),
                 )
                 // Another refresh (foreground or background) may have updated the
@@ -226,13 +287,6 @@ object BackgroundEngine {
             // Widget refresh must not skip alert planning.
         }
         try {
-            EnergyTileService.requestUpdate(app)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // The tile is optional.
-        }
-        try {
             BackgroundWork.afterEvaluation(app, prefs, current, System.currentTimeMillis())
         } catch (ce: CancellationException) {
             throw ce
@@ -283,13 +337,6 @@ object BackgroundEngine {
             // Widget refresh is best effort.
         }
         try {
-            EnergyTileService.requestUpdate(app)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // The tile is optional.
-        }
-        try {
             BackgroundWork.afterEvaluation(app, prefs, data, nowMs)
         } catch (ce: CancellationException) {
             throw ce
@@ -316,6 +363,7 @@ object BackgroundEngine {
             return MonitorSnapshot("", shouldContinue = false)
         }
         if (prefs.backgroundMode != BackgroundModes.FOREGROUND) {
+            lastForegroundDispatch = null
             return MonitorSnapshot("", shouldContinue = false)
         }
 
@@ -346,12 +394,18 @@ object BackgroundEngine {
         }
         val slotKey = "${now.date}|${now.slotIndex}"
         val fetchedMs = KyivTime.parseIsoMillis(data?.fetchedAt)
-        val ageMs = if (data != null && fetchedMs != null) nowMs - fetchedMs else null
-        val retryDue = nowMs - lastAttemptMs >= FOREGROUND_REFRESH_AGE_MS
+        val ageMs = if (data != null && fetchedMs != null && nowMs >= fetchedMs - MAX_CLOCK_SKEW_MS) {
+            nowMs - fetchedMs
+        } else {
+            null
+        }
+        val retryDue = nowMs < lastAttemptMs - MAX_CLOCK_SKEW_MS ||
+            nowMs - lastAttemptMs >= FOREGROUND_REFRESH_AGE_MS
         val shouldRefresh = slotKey != lastSlotKey ||
             ((data == null || ageMs == null || ageMs >= FOREGROUND_REFRESH_AGE_MS) && retryDue)
 
         var current = data
+        val activeProfile = prefs.activeProfile()
         if (shouldRefresh) {
             saveLastAttempt(runtime, nowMs)
             val outcome = try {
@@ -363,11 +417,20 @@ object BackgroundEngine {
             }
             saveLastSlot(runtime, slotKey)
             if (outcome?.data != null) current = outcome.data
+            if (outcome != null) {
+                lastForegroundDispatch = ForegroundDispatchKey(
+                    slotKey = slotKey,
+                    fetchedAt = current?.fetchedAt,
+                    revisionAt = current?.revisionAt,
+                    activeProfileId = activeProfile.id,
+                    language = prefs.language,
+                    notificationsEnabled = prefs.notificationsEnabled,
+                    mode = prefs.backgroundMode,
+                )
+            }
         } else {
-            // Fresh cache: shouldRefresh is false only when data is non-null and
-            // the network retry back-off has not elapsed yet. Notifications are
-            // gated by the master switch, but widgets/tile/alert planning always
-            // refresh so they never go stale while notifications are disabled.
+            // Fresh cache: always evaluate warning windows, but skip redundant
+            // widget rebinds and WorkManager alert planning when state is unchanged.
             val cached = data
             if (prefs.notificationsEnabled && cached != null) {
                 try {
@@ -378,31 +441,36 @@ object BackgroundEngine {
                     // Alert evaluation is best effort.
                 }
             }
-            try {
-                WidgetUpdater.updateAllNow(app)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Widget refresh is best effort.
-            }
-            try {
-                EnergyTileService.requestUpdate(app)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // The tile is optional.
-            }
-            try {
-                BackgroundWork.afterEvaluation(app, prefs, cached, nowMs)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Scheduling the next alert is best effort.
+            val dispatchKey = ForegroundDispatchKey(
+                slotKey = slotKey,
+                fetchedAt = cached?.fetchedAt,
+                revisionAt = cached?.revisionAt,
+                activeProfileId = activeProfile.id,
+                language = prefs.language,
+                notificationsEnabled = prefs.notificationsEnabled,
+                mode = prefs.backgroundMode,
+            )
+            if (dispatchKey != lastForegroundDispatch) {
+                try {
+                    WidgetUpdater.updateAllNow(app)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Widget refresh is best effort.
+                }
+                try {
+                    BackgroundWork.afterEvaluation(app, prefs, cached, nowMs)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Scheduling the next alert is best effort.
+                }
+                lastForegroundDispatch = dispatchKey
             }
         }
 
         val s = AppStrings.forLanguage(app, prefs.language)
-        val profile = prefs.activeProfile()
+        val profile = activeProfile
         val profileName = profileDisplayName(profile, s)
         val queue = current?.let { resolveProfileQueue(profile, it) }
         val day = current?.days?.firstOrNull { it.date == now.date && it.hasSchedule }
@@ -449,25 +517,40 @@ object BackgroundEngine {
         }
     }
 
-    private fun recordDiagnostics(context: Context, attempt: RefreshAttempt) {
-        try {
-            DiagnosticsStore.record(context, attempt)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Diagnostics must never break a refresh.
+    private suspend fun recordDiagnostics(context: Context, attempt: RefreshAttempt) =
+        withContext(Dispatchers.IO) {
+            try {
+                DiagnosticsStore.record(context, attempt)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Diagnostics must never break a refresh.
+            }
         }
-    }
 
-    private fun recordHistory(
+    private suspend fun recordHistory(
         context: Context,
         data: AppData,
         capturedAtMs: Long,
-    ): List<NewHistoryVersion> {
-        var store: ScheduleHistoryStore? = null
-        return try {
+    ): List<NewHistoryVersion> = withContext(Dispatchers.IO) {
+        val sharedStore = try {
+            ((context.applicationContext ?: context) as? EnergyApplication)?.historyStore
+        } catch (_: Throwable) {
+            null
+        }
+        if (sharedStore != null) {
+            return@withContext try {
+                sharedStore.recordSnapshot(data, capturedAtMs)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        var fallbackStore: ScheduleHistoryStore? = null
+        try {
             val created = ScheduleHistoryStore(context)
-            store = created
+            fallbackStore = created
             created.recordSnapshot(data, capturedAtMs)
         } catch (ce: CancellationException) {
             throw ce
@@ -475,7 +558,7 @@ object BackgroundEngine {
             emptyList()
         } finally {
             try {
-                store?.close()
+                fallbackStore?.close()
             } catch (_: Throwable) {
                 // Closing the helper is best effort.
             }

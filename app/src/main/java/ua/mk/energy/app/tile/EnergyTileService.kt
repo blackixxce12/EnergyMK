@@ -2,7 +2,6 @@ package ua.mk.energy.app.tile
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -11,12 +10,14 @@ import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +59,7 @@ class EnergyTileService : TileService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val refreshGeneration = AtomicLong(0L)
     private var refreshJob: Job? = null
 
     @Volatile
@@ -76,32 +78,45 @@ class EnergyTileService : TileService() {
 
     override fun onStopListening() {
         listening = false
+        refreshGeneration.incrementAndGet()
         refreshJob?.cancel()
         refreshJob = null
+        mainHandler.removeCallbacksAndMessages(null)
         super.onStopListening()
     }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
-        try {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                currentProfileId?.takeIf { it.isNotBlank() }?.let {
-                    putExtra(EnergyNotifications.EXTRA_PROFILE_ID, it)
+        val launch = Runnable {
+            try {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    currentProfileId?.takeIf { it.isNotBlank() }?.let {
+                        putExtra(EnergyNotifications.EXTRA_PROFILE_ID, it)
+                    }
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val pendingIntent = PendingIntent.getActivity(
+                        this,
+                        CLICK_REQUEST_CODE,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    startActivityAndCollapse(pendingIntent)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(intent)
+                }
+            } catch (_: Throwable) {
+                // Opening the app from a tile must never crash the system UI.
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    CLICK_REQUEST_CODE,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                startActivityAndCollapse(pendingIntent)
+        }
+        try {
+            if (isLocked) {
+                unlockAndRun(launch)
             } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
+                launch.run()
             }
         } catch (_: Throwable) {
             // Opening the app from a tile must never crash the system UI.
@@ -110,13 +125,16 @@ class EnergyTileService : TileService() {
 
     override fun onDestroy() {
         listening = false
+        refreshGeneration.incrementAndGet()
         refreshJob?.cancel()
         refreshJob = null
+        mainHandler.removeCallbacksAndMessages(null)
         scope.cancel()
         super.onDestroy()
     }
 
     private fun requestRefresh() {
+        val generation = refreshGeneration.incrementAndGet()
         refreshJob?.cancel()
         refreshJob = scope.launch {
             val snapshot = try {
@@ -126,11 +144,15 @@ class EnergyTileService : TileService() {
             } catch (_: Throwable) {
                 null
             } ?: return@launch
+            ensureActive()
+            if (refreshGeneration.get() != generation) return@launch
             lastSnapshot = snapshot
             currentProfileId = snapshot.profileId
             if (listening) {
                 mainHandler.post {
-                    if (listening) applySnapshot(snapshot)
+                    if (listening && refreshGeneration.get() == generation) {
+                        applySnapshot(snapshot)
+                    }
                 }
             }
         }
@@ -190,20 +212,13 @@ class EnergyTileService : TileService() {
         private var lastSnapshot: TileSnapshot? = null
 
         /**
-         * Asks the system to notify the tile that its state may have changed.
-         * Safe from any thread and on devices without Quick Settings support.
+         * Kept as a no-op for caller compatibility: the manifest declares
+         * `ACTIVE_TILE = false`, so Quick Settings refreshes the tile whenever
+         * it enters listening state and `requestListeningState` would only send
+         * wasted binder IPC.
          */
-        fun requestUpdate(context: Context) {
-            try {
-                val appContext = context.applicationContext ?: context
-                TileService.requestListeningState(
-                    appContext,
-                    ComponentName(appContext, EnergyTileService::class.java),
-                )
-            } catch (_: Throwable) {
-                // The tile is optional.
-            }
-        }
+        @Suppress("UNUSED_PARAMETER")
+        fun requestUpdate(context: Context) {}
     }
 }
 

@@ -226,7 +226,7 @@ fun analyzeWeek(
     queueId: Long,
     timeSeries: List<TimeSlot> = emptyList(),
 ): WeekAnalytics {
-    val published = days.filter { it.hasSchedule }.sortedBy { it.date }
+    val published = days.filter { it.hasSchedule }.distinctBy { it.date }.sortedBy { it.date }
     val aggregates = published.map { DayAggregate(normalizeStatuses(it.statusesFor(queueId))) }
     val dayStats = published.mapIndexed { index, day ->
         dayAnalytics(day.date, weekdayOf(day.date), aggregates[index])

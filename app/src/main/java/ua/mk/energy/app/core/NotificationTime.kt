@@ -16,11 +16,14 @@ fun kyivSlotInstantMs(
     dateIso: String,
     slotIndex: Int,
     zone: ZoneId = KyivTime.zone,
-): Long = LocalDate.parse(dateIso)
-    .atTime(slotIndex / 2, (slotIndex % 2) * 30)
-    .atZone(zone)
-    .toInstant()
-    .toEpochMilli()
+): Long {
+    require(slotIndex in 0 until Statuses.SLOT_COUNT) { "slotIndex out of range: $slotIndex" }
+    return LocalDate.parse(dateIso)
+        .atTime(slotIndex / 2, (slotIndex % 2) * 30)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+}
 
 /**
  * One maximal confirmed-OFF run merged across consecutive published calendar

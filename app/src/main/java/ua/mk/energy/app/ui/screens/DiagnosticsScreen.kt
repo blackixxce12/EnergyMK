@@ -9,6 +9,8 @@ import android.content.Context
 import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,13 +24,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,8 +61,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,8 +78,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import ua.mk.energy.app.EnergyApplication
 import ua.mk.energy.app.R
 import ua.mk.energy.app.core.BackgroundModes
+import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.transportLabel
 import ua.mk.energy.app.data.RefreshAttempt
 import ua.mk.energy.app.data.UserPrefs
@@ -116,9 +124,11 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
     LaunchedEffect(Unit) {
         refreshNonce++
         viewModel.reloadDiagnostics()
+        viewModel.reloadNotificationHistory()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         refreshNonce++
+        viewModel.reloadNotificationHistory()
     }
 
     val backgroundMode = BackgroundModes.normalize(prefs.backgroundMode)
@@ -138,7 +148,19 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
     var historyDbBytes by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(refreshNonce, dataState.data, diagnostics.size) {
         historyDbBytes = withContext(Dispatchers.IO) {
-            runCatching { ScheduleHistoryStore(context).databaseSizeBytes() }.getOrNull()
+            runCatching {
+                val app = context.applicationContext as? EnergyApplication
+                if (app != null) {
+                    app.historyStore.databaseSizeBytes()
+                } else {
+                    val store = ScheduleHistoryStore(context)
+                    try {
+                        store.databaseSizeBytes()
+                    } finally {
+                        store.close()
+                    }
+                }
+            }.getOrNull()
         }
     }
 
@@ -147,16 +169,23 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
     val defaultProfileName = s.raw(R.string.prof_default_name)
     val activeProfileName = activeProfile.name.ifBlank { defaultProfileName }
     val activeQueueName = remember(data, activeProfile) {
-        val queues = data?.queues.orEmpty()
-        val resolved = queues.firstOrNull { it.id == activeProfile.queueId && it.type == "sub" }
-            ?: queues.firstOrNull { it.name == activeProfile.queueName && it.type == "sub" }
-            ?: queues.firstOrNull { it.id == activeProfile.queueId }
-            ?: queues.firstOrNull { it.name == activeProfile.queueName }
+        val sub = data?.subQueues().orEmpty()
+        val resolved = sub.firstOrNull { it.id == activeProfile.queueId }
+            ?: sub.firstOrNull { it.name == activeProfile.queueName }
         resolved?.name ?: activeProfile.queueName
     }
     val fetchedAtMs = remember(data?.fetchedAt) { KyivTime.parseIsoMillis(data?.fetchedAt) }
     val todayPublished = data?.days?.firstOrNull { it.date == coarseNow.date && it.hasSchedule } != null
     val attempts = remember(diagnostics) { diagnostics.sortedByDescending { it.timestampMs } }
+    val keyedAttempts = remember(attempts) {
+        val seen = HashMap<String, Int>()
+        attempts.asReversed().map { attempt ->
+            val base = "${attempt.timestampMs}-${attempt.trigger}-${attempt.durationMs}-${attempt.ok}"
+            val occurrence = (seen[base] ?: 0) + 1
+            seen[base] = occurrence
+            "attempt-$base-$occurrence" to attempt
+        }.asReversed()
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -181,17 +210,25 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
                         appVersion = viewModel.appVersion,
                         prefs = prefs,
                         dataState = dataState,
-                        diagnostics = diagnostics,
+                        diagnostics = attempts,
                         exactAlarmAllowed = exactAlarmAllowed,
                         notificationsEffective = notificationsEffective,
                         batteryIgnoring = batteryIgnoring,
-                        profileName = activeProfileName,
                         queueName = activeQueueName,
                         nowMs = System.currentTimeMillis(),
                     )
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("Energy MK diagnostics", report))
-                    viewModel.postMessage(s.raw(R.string.diag_copied))
+                    val copied = try {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        if (clipboard == null) {
+                            false
+                        } else {
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Energy MK diagnostics", report))
+                            true
+                        }
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    viewModel.postMessage(s.raw(if (copied) R.string.diag_copied else R.string.diag_copy_failed))
                 },
             )
         }
@@ -253,6 +290,7 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
                             Text(
                                 text = s.raw(R.string.diag_log_empty_title),
                                 style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
@@ -265,11 +303,11 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
                 }
             }
         } else {
-            itemsIndexed(
-                items = attempts,
-                key = { index, item -> "attempt-${item.timestampMs}-$index" },
-            ) { _, attempt ->
-                AttemptCard(attempt = attempt)
+            items(
+                items = keyedAttempts,
+                key = { (stableKey, _) -> stableKey },
+            ) { (stableKey, attempt) ->
+                AttemptCard(attempt = attempt, stableKey = stableKey)
             }
         }
     }
@@ -278,7 +316,12 @@ fun DiagnosticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier)
         AlertDialog(
             onDismissRequest = { confirmClearLog = false },
             title = { Text(s.raw(R.string.diag_clear_title)) },
-            text = { Text(s.raw(R.string.diag_clear_text)) },
+            text = {
+                Text(
+                    text = s.raw(R.string.diag_clear_text),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearLog = false
@@ -329,22 +372,28 @@ private fun DataStatusCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = s.raw(R.string.diag_data_title),
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.raw(R.string.diag_data_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    ChannelChip(
+                        label = channel.first,
+                        containerColor = channel.second,
+                        contentColor = channel.third,
+                    )
+                }
                 Text(
                     text = relativeUpdatedLabel(s, fetchedAtMs, nowMs),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            ChannelChip(
-                label = channel.first,
-                containerColor = channel.second,
-                contentColor = channel.third,
-            )
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -552,7 +601,9 @@ private fun BackgroundStatusCard(
             Text(
                 text = s.raw(R.string.diag_background_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -602,7 +653,6 @@ private fun BackgroundStatusCard(
         )
 
         HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             modifier = Modifier.padding(vertical = 6.dp),
         )
 
@@ -628,7 +678,6 @@ private fun BackgroundStatusCard(
         )
 
         HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             modifier = Modifier.padding(vertical = 6.dp),
         )
 
@@ -696,7 +745,9 @@ private fun CurrentDataCard(s: AppStrings, dataState: DataState, nowMs: Long) {
             Text(
                 text = s.raw(R.string.diag_current_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -768,10 +819,10 @@ private fun CurrentDataCard(s: AppStrings, dataState: DataState, nowMs: Long) {
 }
 
 @Composable
-private fun AttemptCard(attempt: RefreshAttempt) {
+private fun AttemptCard(attempt: RefreshAttempt, stableKey: String) {
     val s = LocalAppStrings.current
     val statusColors = LocalEnergyStatusColors.current
-    var expanded by rememberSaveable(attempt.timestampMs, attempt.trigger) { mutableStateOf(false) }
+    var expanded by rememberSaveable(stableKey) { mutableStateOf(false) }
     val rawDetails = attempt.errorRaw?.takeIf { it.isNotBlank() }
     EnergyCard(contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -840,11 +891,19 @@ private fun AttemptCard(attempt: RefreshAttempt) {
                     val detailsLabel = s.raw(
                         if (expanded) R.string.diag_hide_details else R.string.diag_show_details,
                     )
+                    val detailsState = s.raw(
+                        if (expanded) R.string.diag_state_expanded else R.string.diag_state_collapsed,
+                    )
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (expanded) 180f else 0f,
+                        label = "diag_details_chevron",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable(role = Role.Button, onClick = { expanded = !expanded })
-                            .semantics { contentDescription = detailsLabel }
+                            .semantics { stateDescription = detailsState }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -860,11 +919,11 @@ private fun AttemptCard(attempt: RefreshAttempt) {
                             contentDescription = null,
                             modifier = Modifier
                                 .size(18.dp)
-                                .rotate(if (expanded) 180f else 0f),
+                                .rotate(chevronRotation),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    if (expanded) {
+                    AnimatedVisibility(visible = expanded) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -887,26 +946,46 @@ private fun AttemptCard(attempt: RefreshAttempt) {
 
 @Composable
 private fun DiagInfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.40f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(0.60f),
-        )
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
+    if (largeFont) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(0.40f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(0.60f),
+            )
+        }
     }
 }
 
@@ -917,6 +996,7 @@ private fun DiagStatusRow(
     value: String,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -938,21 +1018,37 @@ private fun DiagStatusRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.46f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = valueColor,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(0.54f),
-        )
+        if (largeFont) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = valueColor,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        } else {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(0.46f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = valueColor,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(0.54f),
+            )
+        }
     }
 }
 
@@ -1117,7 +1213,6 @@ private fun buildDiagnosticsReport(
     exactAlarmAllowed: Boolean,
     notificationsEffective: Boolean,
     batteryIgnoring: Boolean,
-    profileName: String,
     queueName: String,
     nowMs: Long,
 ): String {
@@ -1126,7 +1221,8 @@ private fun buildDiagnosticsReport(
     sb.append("app=").append(oneLine(appVersion)).append('\n')
     sb.append("android=").append(Build.VERSION.RELEASE).append(" sdk=").append(Build.VERSION.SDK_INT).append('\n')
     sb.append("device=").append(oneLine("${Build.MANUFACTURER} ${Build.MODEL}")).append('\n')
-    sb.append("profile=").append(oneLine(profileName)).append(" queue=").append(oneLine(queueName)).append('\n')
+    val profileKind = if (prefs.activeProfile().name.isBlank()) "default" else "custom"
+    sb.append("profile=").append(profileKind).append(" queue=").append(oneLine(queueName)).append('\n')
     sb.append("mode=").append(BackgroundModes.normalize(prefs.backgroundMode)).append('\n')
     sb.append("notifications=").append(notificationsEffective).append('\n')
     sb.append("exact_alarm=").append(exactAlarmAllowed).append('\n')
@@ -1139,8 +1235,8 @@ private fun buildDiagnosticsReport(
         .append(" refreshing=").append(dataState.refreshing)
         .append('\n')
     val errorParts = buildList {
-        dataState.errorCode?.takeIf { it.isNotBlank() }?.let { add("code=$it") }
-        dataState.errorRaw?.takeIf { it.isNotBlank() }?.let { add("raw=${oneLine(it)}") }
+        dataState.errorCode?.takeIf { it.isNotBlank() }?.let { add("code=${oneLine(it)}") }
+        dataState.errorRaw?.takeIf { it.isNotBlank() }?.let { add("raw=${oneLine(it).take(500)}") }
         dataState.error?.takeIf { it.isNotBlank() }?.let { add("message=${oneLine(it)}") }
     }
     sb.append("error=").append(errorParts.joinToString(" | ").ifBlank { "none" }).append('\n')
@@ -1149,14 +1245,14 @@ private fun buildDiagnosticsReport(
     diagnostics.take(10).forEach { attempt ->
         sb.append(Instant.ofEpochMilli(attempt.timestampMs))
             .append(" (").append(attempt.timestampMs).append(")")
-            .append(" trigger=").append(attempt.trigger)
+            .append(" trigger=").append(oneLine(attempt.trigger))
             .append(" ok=").append(attempt.ok)
             .append(" transport=").append(attempt.transport)
             .append(" from_cache=").append(attempt.fromCache)
             .append(" duration_ms=").append(attempt.durationMs)
-            .append(" fetched_at=").append(attempt.fetchedAt ?: "-")
-            .append(" error_code=").append(attempt.errorCode ?: "-")
-            .append(" error_raw=").append(attempt.errorRaw?.let(::oneLine) ?: "-")
+            .append(" fetched_at=").append(attempt.fetchedAt?.let(::oneLine) ?: "-")
+            .append(" error_code=").append(attempt.errorCode?.let(::oneLine) ?: "-")
+            .append(" error_raw=").append(attempt.errorRaw?.let { oneLine(it).take(500) } ?: "-")
             .append('\n')
     }
     return sb.toString().trimEnd()

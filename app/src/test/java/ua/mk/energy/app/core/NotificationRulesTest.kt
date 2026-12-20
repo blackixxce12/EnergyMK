@@ -252,6 +252,82 @@ class NotificationRulesTest {
         assertEquals(1200, valid.notifications.quietEndMinute)
     }
 
+    @Test
+    fun addressProfileSanitized_trimsStripsDisallowedIdCharsAndCapsLength() {
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        assertEquals(uuid, AddressProfile(id = uuid).sanitized().id)
+        assertEquals(AddressProfile.DEFAULT_ID, AddressProfile(id = AddressProfile.DEFAULT_ID).sanitized().id)
+        assertEquals("a.b_c-1", AddressProfile(id = "  a.b_c-1  ").sanitized().id)
+        assertEquals("idwithdelims", AddressProfile(id = "  id|with:delims  ").sanitized().id)
+        assertEquals(AddressProfile.DEFAULT_ID, AddressProfile(id = "||::   ").sanitized().id)
+        assertEquals(
+            "x".repeat(AddressProfile.MAX_ID_LENGTH),
+            AddressProfile(id = "x".repeat(AddressProfile.MAX_ID_LENGTH + 30)).sanitized().id,
+        )
+    }
+
+    @Test
+    fun addressProfileSanitized_stripsControlCharsAndCapsQueueName() {
+        val sanitized = AddressProfile(
+            name = "  Home\u0000\u001F\u007F!  ",
+            addressLabel = "  Street\n1\u0007\t  ",
+            queueName = " \u00006.2\u0007\n ",
+        ).sanitized()
+        assertEquals("Home!", sanitized.name)
+        assertEquals("Street1", sanitized.addressLabel)
+        assertEquals("6.2", sanitized.queueName)
+
+        assertEquals("6.2", AddressProfile(queueName = "\u0000\t\r\n").sanitized().queueName)
+        assertEquals(
+            "Q".repeat(AddressProfile.MAX_QUEUE_NAME_LENGTH),
+            AddressProfile(queueName = "Q".repeat(50)).sanitized().queueName,
+        )
+    }
+
+    @Test
+    fun addressProfileSanitized_truncatesWithoutSplittingSurrogatePairs() {
+        val emoji = "\uD83D\uDE00"
+        val sanitized = AddressProfile(
+            name = "A" + emoji.repeat(20),
+            addressLabel = "B" + emoji.repeat(80),
+            queueName = "Q" + emoji.repeat(16),
+        ).sanitized()
+        assertEquals("A" + emoji.repeat(19), sanitized.name)
+        assertEquals(AddressProfile.MAX_NAME_LENGTH - 1, sanitized.name.length)
+        assertFalse(Character.isHighSurrogate(sanitized.name.last()))
+
+        assertEquals("B" + emoji.repeat(79), sanitized.addressLabel)
+        assertEquals(AddressProfile.MAX_ADDRESS_LENGTH - 1, sanitized.addressLabel.length)
+        assertFalse(Character.isHighSurrogate(sanitized.addressLabel.last()))
+
+        assertEquals("Q" + emoji.repeat(15), sanitized.queueName)
+        assertEquals(AddressProfile.MAX_QUEUE_NAME_LENGTH - 1, sanitized.queueName.length)
+        assertFalse(Character.isHighSurrogate(sanitized.queueName.last()))
+    }
+
+    @Test
+    fun addressProfileSanitized_clampsCreatedAtBounds() {
+        assertEquals(0L, AddressProfile(createdAt = Long.MIN_VALUE).sanitized().createdAt)
+        assertEquals(0L, AddressProfile(createdAt = -10L).sanitized().createdAt)
+        assertEquals(0L, AddressProfile(createdAt = 0L).sanitized().createdAt)
+        assertEquals(
+            1_760_000_000_000L,
+            AddressProfile(createdAt = 1_760_000_000_000L).sanitized().createdAt,
+        )
+        assertEquals(
+            MAX_REASONABLE_EPOCH_MS,
+            AddressProfile(createdAt = MAX_REASONABLE_EPOCH_MS).sanitized().createdAt,
+        )
+        assertEquals(
+            MAX_REASONABLE_EPOCH_MS,
+            AddressProfile(createdAt = MAX_REASONABLE_EPOCH_MS + 1L).sanitized().createdAt,
+        )
+        assertEquals(
+            MAX_REASONABLE_EPOCH_MS,
+            AddressProfile(createdAt = Long.MAX_VALUE).sanitized().createdAt,
+        )
+    }
+
     // -----------------------------------------------------------------------
     // ProfilePalette.colorArgb bounds wrap
     // -----------------------------------------------------------------------

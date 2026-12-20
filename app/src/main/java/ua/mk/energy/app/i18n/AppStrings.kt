@@ -6,6 +6,7 @@ import android.content.res.Resources
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import ua.mk.energy.app.R
 
 /**
@@ -83,7 +84,7 @@ class AppStrings(private val res: Resources, val languageTag: String = AppLangua
     fun warnSkippedSchedules(p1: Int): String = res.getString(R.string.warn_skipped_schedules, p1)
     fun warnBadFrom(p1: Int): String = res.getString(R.string.warn_bad_from, p1)
     fun warnBadSlot(p1: Int): String = res.getString(R.string.warn_bad_slot, p1)
-    fun warnUnknownQueue(p1: Int): String = res.getString(R.string.warn_unknown_queue, p1)
+    fun warnUnknownQueue(p1: Long): String = res.getString(R.string.warn_unknown_queue, p1)
     val warnActiveEmpty: String = res.getString(R.string.warn_active_empty)
     val warnTodayNotPublished: String = res.getString(R.string.warn_today_not_published)
     val warnAddrEmptyList: String = res.getString(R.string.warn_addr_empty_list)
@@ -450,24 +451,10 @@ class AppStrings(private val res: Resources, val languageTag: String = AppLangua
     /** Translates a Russian diagnostic warning emitted by the Rust core into the active language. */
     fun localizeDataWarning(raw: String): String {
         DOMAIN_WARNING_RULES.forEach { (regex, build) ->
-            regex.matchEntire(raw)?.let { match -> return build(match) }
+            regex.matchEntire(raw)?.let { match -> return build(this, match) ?: raw }
         }
         return raw
     }
-
-    private val DOMAIN_WARNING_RULES: List<Pair<Regex, (MatchResult) -> String>> = listOf(
-        Regex("""^В справочнике временных слотов отсутствовало (\d+) из 48 .*$""") to { m -> warnSlotsMissing(m.groupValues[1].toInt()) },
-        Regex("""^В справочнике временных слотов найдено некорректных или повторяющихся записей: (\d+)\.$""") to { m -> warnSlotsInvalid(m.groupValues[1].toInt()) },
-        Regex("""^Неизвестный тип статуса «(.*)» — показан как отключение\.$""", RegexOption.DOT_MATCHES_ALL) to { m -> warnUnknownStatus(m.groupValues[1]) },
-        Regex("""^Обнаружено конфликтующих записей расписания: (\d+) .*$""") to { m -> warnConflicts(m.groupValues[1].toInt()) },
-        Regex("""^Расписаний, начинающихся не с 00:00 по Киеву: (\d+)\..*$""") to { m -> warnNonMidnight(m.groupValues[1].toInt()) },
-        Regex("""^Пропущено расписаний, в которых ни одна запись не попала в сетку слотов: (\d+)\.$""") to { m -> warnSkippedSchedules(m.groupValues[1].toInt()) },
-        Regex("""^Пропущено расписаний с некорректной датой начала: (\d+)\.$""") to { m -> warnBadFrom(m.groupValues[1].toInt()) },
-        Regex("""^Пропущено записей с некорректным номером слота: (\d+)\.$""") to { m -> warnBadSlot(m.groupValues[1].toInt()) },
-        Regex("""^В расписании встретилась очередь id=(\d+), которой нет в справочнике\.$""") to { m -> warnUnknownQueue(m.groupValues[1].toInt()) },
-        Regex("""^Активное расписание пусто:.*$""") to { _ -> warnActiveEmpty },
-        Regex("""^График на сегодня \(по Киеву\) не опубликован\.$""") to { _ -> warnTodayNotPublished },
-    )
 
     fun localizeAddressWarning(raw: String): String = when {
         raw.startsWith("Сайт вернул пустой список —") -> warnAddrEmptyList
@@ -481,13 +468,31 @@ class AppStrings(private val res: Resources, val languageTag: String = AppLangua
     companion object {
         const val DEFAULT_LANGUAGE = AppLanguage.UK
 
+        private val cache = ConcurrentHashMap<String, AppStrings>()
+
+        private val DOMAIN_WARNING_RULES: List<Pair<Regex, (AppStrings, MatchResult) -> String?>> = listOf(
+            Regex("""^В справочнике временных слотов отсутствовало (\d+) из 48 .*$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnSlotsMissing) },
+            Regex("""^В справочнике временных слотов найдено некорректных или повторяющихся записей: (\d+)\.$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnSlotsInvalid) },
+            Regex("""^Неизвестный тип статуса «(.*)» — показан как отключение\.$""", RegexOption.DOT_MATCHES_ALL) to { s, m -> s.warnUnknownStatus(m.groupValues[1]) },
+            Regex("""^Обнаружено конфликтующих записей расписания: (\d+) .*$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnConflicts) },
+            Regex("""^Расписаний, начинающихся не с 00:00 по Киеву: (\d+)\..*$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnNonMidnight) },
+            Regex("""^Пропущено расписаний, в которых ни одна запись не попала в сетку слотов: (\d+)\.$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnSkippedSchedules) },
+            Regex("""^Пропущено расписаний с некорректной датой начала: (\d+)\.$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnBadFrom) },
+            Regex("""^Пропущено записей с некорректным номером слота: (\d+)\.$""") to { s, m -> m.groupValues[1].toIntOrNull()?.let(s::warnBadSlot) },
+            Regex("""^В расписании встретилась очередь id=(\d+), которой нет в справочнике\.$""") to { s, m -> m.groupValues[1].toLongOrNull()?.let(s::warnUnknownQueue) },
+            Regex("""^Активное расписание пусто:.*$""") to { s, _ -> s.warnActiveEmpty },
+            Regex("""^График на сегодня \(по Киеву\) не опубликован\.$""") to { s, _ -> s.warnTodayNotPublished },
+        )
 
         fun forLanguage(context: Context, language: String): AppStrings {
             val lang = AppLanguage.normalize(language)
-            val config = Configuration(context.resources.configuration)
+            cache[lang]?.let { return it }
+            val appContext = context.applicationContext ?: context
+            val config = Configuration(appContext.resources.configuration)
             config.setLocale(Locale.forLanguageTag(lang))
-            val localized = context.createConfigurationContext(config)
-            return AppStrings(localized.resources, lang)
+            val localized = appContext.createConfigurationContext(config)
+            val created = AppStrings(localized.resources, lang)
+            return cache.putIfAbsent(lang, created) ?: created
         }
     }
 }

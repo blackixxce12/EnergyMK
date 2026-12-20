@@ -61,25 +61,14 @@ object WidgetConfigStore {
 
     fun load(context: Context, appWidgetId: Int): WidgetConfig {
         val prefs = preferences(context) ?: return WidgetConfig()
-        return try {
-            val profile = prefs.getString(KEY_PROFILE_PREFIX + appWidgetId, null)
-            val color = prefs.getString(KEY_COLOR_PREFIX + appWidgetId, null)
-            val size = prefs.getString(KEY_SIZE_PREFIX + appWidgetId, null)
-            WidgetConfig(
-                targetProfileId = profile?.trim()?.takeIf { it.isNotEmpty() },
-                colorScheme = WidgetConfig.normalizeColorScheme(color),
-                size = WidgetConfig.normalizeSize(size),
-            )
-        } catch (_: Throwable) {
-            WidgetConfig()
-        }
+        return read(prefs, appWidgetId)
     }
 
-    fun save(context: Context, appWidgetId: Int, config: WidgetConfig) {
+    fun save(context: Context, appWidgetId: Int, config: WidgetConfig, commit: Boolean = false) {
         val prefs = preferences(context) ?: return
         val clean = config.sanitized()
         try {
-            prefs.edit { write(this, appWidgetId, clean) }
+            prefs.edit(commit = commit) { write(this, appWidgetId, clean) }
         } catch (_: Throwable) {
             // Missing storage must not crash the configuration screen.
         }
@@ -94,28 +83,74 @@ object WidgetConfigStore {
         }
     }
 
+    fun retain(context: Context, activeIds: Set<Int>) {
+        val prefs = preferences(context) ?: return
+        try {
+            val prefixes = listOf(KEY_PROFILE_PREFIX, KEY_COLOR_PREFIX, KEY_SIZE_PREFIX)
+            val staleKeys = prefs.all.keys.filter { key ->
+                val prefix = prefixes.firstOrNull { key.startsWith(it) } ?: return@filter false
+                val id = key.removePrefix(prefix).toIntOrNull() ?: return@filter false
+                id !in activeIds
+            }
+            if (staleKeys.isEmpty()) return
+            prefs.edit {
+                for (key in staleKeys) {
+                    remove(key)
+                }
+            }
+        } catch (_: Throwable) {
+            // Best effort cleanup.
+        }
+    }
+
     /**
      * Moves configuration from restored (old) widget ids to their new ids.
-     * Called from the providers' onRestored.
+     * Snapshots all configured entries before mutating so overlapping or swapped
+     * id mappings cannot overwrite source configs before they are read.
      */
     fun restore(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
         val prefs = preferences(context) ?: return
         val count = minOf(oldWidgetIds.size, newWidgetIds.size)
         if (count <= 0) return
         try {
+            val migrations = ArrayList<Triple<Int, Int, WidgetConfig>>(count)
+            for (i in 0 until count) {
+                val oldId = oldWidgetIds[i]
+                val newId = newWidgetIds[i]
+                if (oldId == newId) continue
+                if (!hasAnyKey(prefs, oldId)) continue
+                migrations.add(Triple(oldId, newId, read(prefs, oldId)))
+            }
+            if (migrations.isEmpty()) return
             prefs.edit {
-                for (i in 0 until count) {
-                    val oldId = oldWidgetIds[i]
-                    val newId = newWidgetIds[i]
-                    if (oldId == newId) continue
-                    val config = load(context, oldId)
-                    write(this, newId, config)
+                for ((oldId, _, _) in migrations) {
                     erase(this, oldId)
+                }
+                for ((_, newId, config) in migrations) {
+                    write(this, newId, config)
                 }
             }
         } catch (_: Throwable) {
             // Best effort migration.
         }
+    }
+
+    private fun hasAnyKey(prefs: SharedPreferences, appWidgetId: Int): Boolean =
+        prefs.contains(KEY_PROFILE_PREFIX + appWidgetId) ||
+            prefs.contains(KEY_COLOR_PREFIX + appWidgetId) ||
+            prefs.contains(KEY_SIZE_PREFIX + appWidgetId)
+
+    private fun read(prefs: SharedPreferences, appWidgetId: Int): WidgetConfig = try {
+        val profile = prefs.getString(KEY_PROFILE_PREFIX + appWidgetId, null)
+        val color = prefs.getString(KEY_COLOR_PREFIX + appWidgetId, null)
+        val size = prefs.getString(KEY_SIZE_PREFIX + appWidgetId, null)
+        WidgetConfig(
+            targetProfileId = profile?.trim()?.takeIf { it.isNotEmpty() },
+            colorScheme = WidgetConfig.normalizeColorScheme(color),
+            size = WidgetConfig.normalizeSize(size),
+        )
+    } catch (_: Throwable) {
+        WidgetConfig()
     }
 
     private fun preferences(context: Context): SharedPreferences? = try {

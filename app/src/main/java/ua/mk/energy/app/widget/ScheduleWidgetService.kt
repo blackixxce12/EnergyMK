@@ -56,10 +56,11 @@ private class ScheduleViewsFactory(
     override fun getCount(): Int = snapshot.statuses.size
 
     override fun getViewAt(position: Int): RemoteViews? {
-        val statuses = snapshot.statuses
+        val snap = snapshot
+        val statuses = snap.statuses
         if (position !in statuses.indices) return null
         val code = statuses[position]
-        val light = snapshot.light
+        val light = snap.light
         val views = RemoteViews(context.packageName, R.layout.widget_schedule_item)
         views.setImageViewResource(R.id.widget_cell_plate, plateRes(code, light))
         views.setImageViewResource(R.id.widget_cell_icon, cellIconRes(code, light))
@@ -69,9 +70,9 @@ private class ScheduleViewsFactory(
         )
         views.setViewVisibility(
             R.id.widget_cell_now,
-            if (position == snapshot.nowSlotIndex) View.VISIBLE else View.GONE,
+            if (position == snap.nowSlotIndex) View.VISIBLE else View.GONE,
         )
-        val description = snapshot.descriptions.getOrNull(position)
+        val description = snap.descriptions.getOrNull(position)
         if (!description.isNullOrBlank()) {
             views.setContentDescription(R.id.widget_cell_root, description)
         }
@@ -107,11 +108,10 @@ private class ScheduleViewsFactory(
             }
             val rebuilt = runBlocking { loadGridSnapshot(app, config) }
             if (hasWidgetId) {
-                WidgetSnapshots.put(appWidgetId, rebuilt)
+                WidgetSnapshots.putIfAbsent(appWidgetId, rebuilt)
             } else {
-                WidgetSnapshots.grid = rebuilt
+                WidgetSnapshots.putGridIfAbsent(rebuilt)
             }
-            rebuilt
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to resolve the schedule grid snapshot", t)
             ScheduleGridSnapshot.EMPTY

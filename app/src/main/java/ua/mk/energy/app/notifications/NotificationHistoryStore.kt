@@ -20,17 +20,17 @@ object NotificationDelivery {
 /** One notification that was posted or suppressed, with its final localized text. */
 @Serializable
 data class NotificationRecord(
-    val id: String,
-    val timestampMs: Long,
-    val profileId: String,
-    val profileName: String,
-    val queueName: String,
+    val id: String = "",
+    val timestampMs: Long = 0L,
+    val profileId: String = "",
+    val profileName: String = "",
+    val queueName: String = "",
     /** One of [ua.mk.energy.app.core.NotificationKinds]. */
-    val kind: String,
-    val title: String,
-    val body: String,
+    val kind: String = "",
+    val title: String = "",
+    val body: String = "",
     /** One of [NotificationDelivery]. */
-    val delivery: String,
+    val delivery: String = "",
     val deliveryDetail: String? = null,
 )
 

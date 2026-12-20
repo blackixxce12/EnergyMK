@@ -4,18 +4,15 @@
 //! disk for a week. When the network is unavailable, a stale copy is served
 //! with a warning instead of failing.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// Distinguishes temp files written by concurrent cache writers in one process.
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-use crate::cache::escape_json;
+use crate::cache::{escape_json, truncate_chars, write_atomic, MAX_JSON_ERROR_CHARS};
 use crate::model::{
     QueueInfo, RawDom, RawFilii, RawNs, RawOutageQueueLink, RawStreet,
 };
@@ -97,24 +94,20 @@ fn write_cache<T: Serialize>(path: &Path, payload: &T) -> Result<(), String> {
         saved_at_unix: now_unix(),
         payload,
     };
-    let json = serde_json::to_string(&entry).map_err(|e| format!("сериализация: {}", e))?;
-    let mut tmp_name = path.as_os_str().to_os_string();
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    tmp_name.push(format!(".tmp.{}.{}", std::process::id(), seq));
-    let tmp = PathBuf::from(tmp_name);
-    fs::write(&tmp, json).map_err(|e| format!("запись: {}", e))?;
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("переименование: {}", e));
-    }
-    Ok(())
+    let json = serde_json::to_string(&entry).map_err(|e| {
+        format!(
+            "сериализация: {}",
+            truncate_chars(&e.to_string(), MAX_JSON_ERROR_CHARS)
+        )
+    })?;
+    write_atomic(path, json.as_bytes())
 }
 
 /// Fresh when `saved_at_unix` lies within `[now - ttl, now]` (small future
 /// timestamps caused by a clock moved backwards are treated as expired).
 fn cache_is_fresh(saved_at_unix: i64, now: i64, ttl_secs: i64) -> bool {
-    let age = now - saved_at_unix;
-    (0..ttl_secs).contains(&age)
+    now.checked_sub(saved_at_unix)
+        .is_some_and(|age| (0..ttl_secs).contains(&age))
 }
 
 fn options_error(
@@ -170,9 +163,21 @@ fn parse_options(level: &str, raw_json: &str) -> Result<Vec<AddrItem>, String> {
         T: DeserializeOwned,
         F: Fn(T) -> AddrItem,
     {
-        let raw: Vec<T> = serde_json::from_str(raw_json)
-            .map_err(|e| format!("неожиданный формат справочника: {}", e))?;
-        Ok(raw.into_iter().map(f).collect())
+        let raw: Vec<T> = serde_json::from_str(raw_json).map_err(|e| {
+            format!(
+                "неожиданный формат справочника: {}",
+                truncate_chars(&e.to_string(), MAX_JSON_ERROR_CHARS)
+            )
+        })?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::with_capacity(raw.len());
+        for entry in raw {
+            let item = f(entry);
+            if seen.insert(item.id) {
+                items.push(item);
+            }
+        }
+        Ok(items)
     }
     match level {
         "filii" => map::<RawFilii, _>(raw_json, |r| AddrItem {
@@ -209,8 +214,8 @@ fn api_path(level: &str, parent_id: i64) -> Result<String, String> {
 fn net_error_code(err: &NetError) -> &'static str {
     match err.code {
         "rate_limited" => "rate_limited",
-        "relay_unavailable" | "direct_transport" => "network",
-        "relay_bad_response" | "direct_not_json" => "bad_response",
+        "bad_response" | "relay_bad_response" | "direct_not_json" => "bad_response",
+        "internal" => "internal",
         _ => "network",
     }
 }
@@ -343,26 +348,43 @@ pub fn addr_options(cache_dir: &str, level: &str, parent_id: i64) -> String {
     }
 }
 
-fn parse_resolved(raw_json: &str) -> Result<Vec<ResolvedQueue>, String> {
-    let raw: Vec<RawOutageQueueLink> = serde_json::from_str(raw_json)
-        .map_err(|e| format!("неожиданный формат ответа по адресу: {}", e))?;
-    Ok(raw
-        .into_iter()
-        .map(|link| {
+struct ParsedResolved {
+    items: Vec<ResolvedQueue>,
+    raw_empty: bool,
+}
+
+fn parse_resolved(raw_json: &str) -> Result<ParsedResolved, String> {
+    let raw: Vec<RawOutageQueueLink> = serde_json::from_str(raw_json).map_err(|e| {
+        format!(
+            "неожиданный формат ответа по адресу: {}",
+            truncate_chars(&e.to_string(), MAX_JSON_ERROR_CHARS)
+        )
+    })?;
+    let raw_empty = raw.is_empty();
+    let mut seen = HashSet::new();
+    let mut items = Vec::with_capacity(raw.len());
+    for link in raw {
+        if link.outage.is_deleted() {
+            continue;
+        }
+        let queue_id = link.outage.id;
+        if seen.insert((queue_id, link.outage.name.clone())) {
+            let enabled = link.outage.is_enabled();
             let outage_type = link
                 .outage_type
                 .and_then(|t| t.name)
                 .filter(|s| !s.trim().is_empty());
-            ResolvedQueue {
-                queue_id: link.outage.id,
-                queue_name: link.outage.name.clone(),
+            items.push(ResolvedQueue {
+                queue_id,
+                queue_name: link.outage.name,
                 type_id: link.outage.type_id,
                 queue_type: QueueInfo::type_slug(link.outage.type_id).to_string(),
-                enabled: link.outage.is_enabled(),
+                enabled,
                 outage_type,
-            }
-        })
-        .collect())
+            });
+        }
+    }
+    Ok(ParsedResolved { items, raw_empty })
 }
 
 /// Resolves a building id to the outage queue(s) serving it.
@@ -391,10 +413,12 @@ pub fn addr_resolve(cache_dir: &str, dom_id: i64) -> String {
     let path = format!("/api/addr/dom/{}/outage-queue", dom_id);
     match fetch_api_array(&path) {
         Ok((body, transport)) => match parse_resolved(&body) {
-            Ok(items) => {
+            Ok(parsed) => {
                 // Never silently overwrite a known non-empty binding with an
                 // empty response: the site may return [] during maintenance.
-                if items.is_empty() {
+                // An API response containing only deleted links is explicit and
+                // must not serve stale cache.
+                if parsed.raw_empty {
                     if let Some(entry) = cached.filter(|e| !e.payload.is_empty()) {
                         return serde_json::to_string(&AddrResolveEnvelope {
                             ok: true,
@@ -411,6 +435,7 @@ pub fn addr_resolve(cache_dir: &str, dom_id: i64) -> String {
                         .unwrap_or_else(|_| resolve_error("internal", "Ошибка сериализации."));
                     }
                 }
+                let items = parsed.items;
                 // Cache empty results too (with the short resolve TTL) so a
                 // house without a queue does not trigger a relay request on
                 // every selection.
@@ -463,5 +488,97 @@ pub fn addr_resolve(cache_dir: &str, dom_id: i64) -> String {
             }
             resolve_error(net_error_code(&err), &err.message)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn net_error_code_preserves_bad_response_and_internal() {
+        for (input, expected) in [
+            ("rate_limited", "rate_limited"),
+            ("bad_response", "bad_response"),
+            ("relay_bad_response", "bad_response"),
+            ("direct_not_json", "bad_response"),
+            ("internal", "internal"),
+            ("direct_transport", "network"),
+            ("relay_unavailable", "network"),
+            ("unknown_code", "network"),
+        ] {
+            let err = NetError {
+                code: input,
+                message: "msg".to_string(),
+                http_status: None,
+                retryable: false,
+            };
+            assert_eq!(net_error_code(&err), expected, "code={}", input);
+        }
+    }
+
+    #[test]
+    fn cache_is_fresh_handles_extreme_timestamps_without_overflow() {
+        assert!(!cache_is_fresh(i64::MIN, 1_000, OPTIONS_TTL_SECS));
+        assert!(!cache_is_fresh(i64::MAX, i64::MIN, OPTIONS_TTL_SECS));
+        assert!(!cache_is_fresh(1_001, 1_000, OPTIONS_TTL_SECS));
+        assert!(cache_is_fresh(1_000, 1_000, OPTIONS_TTL_SECS));
+        assert!(!cache_is_fresh(1_000, 1_000 + OPTIONS_TTL_SECS, OPTIONS_TTL_SECS));
+    }
+
+    #[test]
+    fn parse_options_deduplicates_by_id_and_truncates_json_errors() {
+        let raw = r#"[
+            {"idfilial": 1, "fullname": "Перша"},
+            {"idfilial": 2, "fullname": "Друга"},
+            {"idfilial": 1, "fullname": "Дублікат"}
+        ]"#;
+        let items = parse_options("filii", raw).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, 1);
+        assert_eq!(items[0].name, "Перша");
+        assert_eq!(items[1].id, 2);
+
+        let huge = format!("\"{}\"", "я".repeat(500));
+        let err = parse_options("filii", &huge).unwrap_err();
+        assert!(
+            err.chars().count() <= "неожиданный формат справочника: ".chars().count() + MAX_JSON_ERROR_CHARS,
+            "error too long: {} chars",
+            err.chars().count()
+        );
+    }
+
+    #[test]
+    fn parse_resolved_filters_deleted_deduplicates_and_tracks_raw_empty() {
+        let empty = parse_resolved("[]").unwrap();
+        assert!(empty.raw_empty);
+        assert!(empty.items.is_empty());
+
+        let all_deleted = parse_resolved(
+            r#"[
+                {"outage": {"id": 14, "name": "1.1", "type_id": 3, "enabled": 1, "deleted": 1}},
+                {"outage": {"id": 15, "name": "1.2", "type_id": 3, "enabled": 0, "deleted": true}}
+            ]"#,
+        )
+        .unwrap();
+        assert!(!all_deleted.raw_empty);
+        assert!(all_deleted.items.is_empty());
+
+        let mixed = parse_resolved(
+            r#"[
+                {"outage": {"id": 14, "name": "1.1", "type_id": 3, "enabled": 1, "deleted": 1}},
+                {"outage": {"id": 15, "name": "1.2", "type_id": 3, "enabled": 1, "deleted": 0}, "outageType": {"name": "ГПВ"}},
+                {"outage": {"id": 15, "name": "1.2", "type_id": 3, "enabled": 0, "deleted": 0}},
+                {"outage": {"id": 15, "name": "1.2 (dup-id)", "type_id": 3, "enabled": 0, "deleted": 0}}
+            ]"#,
+        )
+        .unwrap();
+        assert!(!mixed.raw_empty);
+        assert_eq!(mixed.items.len(), 2);
+        assert_eq!(mixed.items[0].queue_id, 15);
+        assert_eq!(mixed.items[0].queue_name, "1.2");
+        assert!(mixed.items[0].enabled);
+        assert_eq!(mixed.items[0].outage_type.as_deref(), Some("ГПВ"));
+        assert_eq!(mixed.items[1].queue_name, "1.2 (dup-id)");
     }
 }

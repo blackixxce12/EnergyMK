@@ -30,8 +30,7 @@ class MainActivity : ComponentActivity() {
         // Process a notification/widget profile extra only for a fresh launch:
         // on rotation the Intent is redelivered and must not re-apply a stale profile.
         if (savedInstanceState == null) {
-            viewModel.openProfileFromNotification(intent?.getStringExtra(EnergyNotifications.EXTRA_PROFILE_ID))
-            intent?.removeExtra(EnergyNotifications.EXTRA_PROFILE_ID)
+            viewModel.openProfileFromNotification(consumeProfileExtra(intent))
         }
         enableEdgeToEdge()
         setContent {
@@ -55,7 +54,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        viewModel.openProfileFromNotification(intent.getStringExtra(EnergyNotifications.EXTRA_PROFILE_ID))
-        intent.removeExtra(EnergyNotifications.EXTRA_PROFILE_ID)
+        viewModel.openProfileFromNotification(consumeProfileExtra(intent))
+    }
+
+    private fun consumeProfileExtra(intent: Intent?): String? {
+        if (intent == null) return null
+        val profileId = try {
+            intent.getStringExtra(EnergyNotifications.EXTRA_PROFILE_ID)
+        } catch (_: RuntimeException) {
+            null
+        }
+        try {
+            intent.removeExtra(EnergyNotifications.EXTRA_PROFILE_ID)
+        } catch (_: RuntimeException) {
+            // Malformed parcel extras must not crash launch/resume.
+        }
+        return profileId
     }
 }

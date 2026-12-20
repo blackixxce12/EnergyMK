@@ -253,7 +253,7 @@ class ExportCalendarTest {
         assertNotNull(payload)
         val parsed = payload!!
         assertEquals(BackupManager.CURRENT_SCHEMA, parsed.schemaVersion)
-        assertEquals("1.1.0", parsed.appVersion)
+        assertEquals("", parsed.appVersion)
         assertEquals(0L, parsed.createdAtMs)
         assertEquals(listOf("a", "b", "default"), parsed.profiles.map { it.id })
         assertEquals(listOf("A", "Bee", "No id"), parsed.profiles.map { it.name })
@@ -694,7 +694,7 @@ class ExportCalendarTest {
 
         val blocks = veventBlocks(logical)
         assertEquals(7, blocks.size)
-        // Sorted by start local time: 02:00, 03:30, 04:00, 04:30, 05:00, 06:00, 08:30.
+        // Sorted by start local time: 02:00, 03:30, 04:00, 04:30, 05:00, 06:00, 08:30 (06:30Z).
         assertEquals(
             listOf(
                 "DTSTART;TZID=Europe/Kyiv:20261217T020000",
@@ -703,7 +703,7 @@ class ExportCalendarTest {
                 "DTSTART;TZID=Europe/Kyiv:20261217T043000",
                 "DTSTART;TZID=Europe/Kyiv:20261217T050000",
                 "DTSTART;TZID=Europe/Kyiv:20261217T060000",
-                "DTSTART;TZID=Europe/Kyiv:20261217T083000",
+                "DTSTART:20261217T063000Z",
             ),
             blocks.map { b -> b.first { it.startsWith("DTSTART") } },
         )
@@ -755,10 +755,10 @@ class ExportCalendarTest {
         assertTrue(sureOffRestore.contains("DTSTART;TZID=Europe/Kyiv:20261217T060000"))
         assertTrue(sureOffRestore.contains("DTEND;TZID=Europe/Kyiv:20261217T061500"))
 
-        // 7) Change event at the Kyiv-local capture time of version 2.
+        // 7) Change event at the UTC capture time of version 2 (08:30–08:45 Kyiv).
         val change = blockByUid(blocks, "energymk-change-home-6-2026-12-17-2@energymk.local")
-        assertTrue(change.contains("DTSTART;TZID=Europe/Kyiv:20261217T083000"))
-        assertTrue(change.contains("DTEND;TZID=Europe/Kyiv:20261217T084500"))
+        assertTrue(change.contains("DTSTART:20261217T063000Z"))
+        assertTrue(change.contains("DTEND:20261217T064500Z"))
         assertTrue(change.contains("SEQUENCE:1"))
         assertTrue(change.contains("LAST-MODIFIED:20261217T063000Z"))
         assertTrue(change.contains("SUMMARY:Зміна графіка: Дім (6.2)"))
@@ -1245,5 +1245,340 @@ class ExportCalendarTest {
         assertTrue(normalized.drop(3).all { it == Statuses.ON })
         assertTrue(normalizeStoredStatuses("").all { it == Statuses.ON })
         assertEquals("6|2026-12-17", calendarStatusKey(Q6, D1))
+    }
+
+    // -----------------------------------------------------------------------
+    // Regression tests: EXP-01..EXP-12, CORE-01
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun backup_parse_sanitizesOversizedControlCharsAndFarFutureTimestamps() {
+        val farFuture = BackupManager.MAX_REASONABLE_EPOCH_MS + 1L
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "appVersion": "1.0\u0000\r\n${"x".repeat(60)}",
+              "createdAtMs": $farFuture,
+              "profiles": [{"id": "home", "name": "Home", "queueName": "6.2", "queueId": 6}],
+              "compareQueues": [
+                "6.2\u0007\t${"q".repeat(60)}",
+                "3.1\u001F"
+              ],
+              "recentAddresses": [
+                {
+                  "label": "Addr\u0001\n${"L".repeat(200)}",
+                  "queueName": "6.2\u0007\t${"q".repeat(60)}",
+                  "queueId": 6,
+                  "savedAt": $farFuture
+                },
+                {
+                  "label": "boundary",
+                  "queueName": "3.1",
+                  "queueId": 7,
+                  "savedAt": ${BackupManager.MAX_REASONABLE_EPOCH_MS}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = BackupManager.parse(raw)!!
+        assertEquals(32, parsed.appVersion.length)
+        assertTrue(parsed.appVersion.all { it.code >= 0x20 && it.code != 0x7F })
+        assertEquals(0L, parsed.createdAtMs)
+        assertEquals(32, parsed.compareQueues[0].length)
+        assertTrue(parsed.compareQueues[0].all { it.code >= 0x20 && it.code != 0x7F })
+        assertEquals("3.1", parsed.compareQueues[1])
+        assertEquals(160, parsed.recentAddresses[0].label.length)
+        assertTrue(parsed.recentAddresses[0].label.all { it.code >= 0x20 && it.code != 0x7F })
+        assertEquals(32, parsed.recentAddresses[0].queueName.length)
+        assertEquals(0L, parsed.recentAddresses[0].savedAt)
+        assertEquals(BackupManager.MAX_REASONABLE_EPOCH_MS, parsed.recentAddresses[1].savedAt)
+
+        // Missing appVersion defaults to empty string.
+        val missingVersion = BackupManager.parse(
+            """{"schemaVersion":1,"profiles":[{"id":"home","queueName":"6.2","queueId":6}]}""",
+        )!!
+        assertEquals("", missingVersion.appVersion)
+        assertEquals("", BackupManager.DEFAULT_APP_VERSION)
+    }
+
+    @Test
+    fun exportManager_csv_neutralizesFormulaInjectionInTextColumnsOnly() {
+        assertEquals("=SUM(A1)", ExportManager.csvEscape("=SUM(A1)"))
+        assertEquals("", ExportManager.neutralizeCsvFormula(""))
+        assertEquals("plain", ExportManager.neutralizeCsvFormula("plain"))
+        assertEquals(" pad ", ExportManager.neutralizeCsvFormula(" pad "))
+        assertEquals("\n", ExportManager.neutralizeCsvFormula("\n"))
+        assertEquals("'=SUM(A1)", ExportManager.neutralizeCsvFormula("=SUM(A1)"))
+        assertEquals("'+1+2", ExportManager.neutralizeCsvFormula("+1+2"))
+        assertEquals("'-cmd", ExportManager.neutralizeCsvFormula("-cmd"))
+        assertEquals("'@attr", ExportManager.neutralizeCsvFormula("@attr"))
+        assertEquals("'\t=1", ExportManager.neutralizeCsvFormula("\t=1"))
+        assertEquals("'\r=1", ExportManager.neutralizeCsvFormula("\r=1"))
+        assertEquals("'  =1+1", ExportManager.neutralizeCsvFormula("  =1+1"))
+        assertEquals("'\n=1+1", ExportManager.neutralizeCsvFormula("\n=1+1"))
+
+        val data = appData(
+            days = listOf(dayData(D1, Q6, "=6.2", slots(0 to "=OFF"))),
+        )
+        val analytics = analyzeWeek(data.days, Q6, data.timeSeries)
+        val csv = ExportManager.buildScheduleCsv(data, Q6, "+6.2", "=cmd|'/C calc'!A0", analytics)
+        val rows = parseCsv(csv.removePrefix("\uFEFF"))
+        val slot0 = rows.first { it[0] == "SCHEDULE" && it[3] == "0" }
+        assertEquals("'=OFF", slot0[6])
+        assertEquals("'+6.2", slot0[9])
+        assertEquals("'=cmd|'/C calc'!A0", slot0[10])
+        // Numeric columns remain unprefixed.
+        assertEquals("0", slot0[3])
+        assertEquals("6", slot0[8])
+        val statRow = rows.first { it[0] == "STATISTICS" && it[11] == "published_days" }
+        assertEquals("'+6.2", statRow[9])
+        assertEquals("'=cmd|'/C calc'!A0", statRow[10])
+        assertEquals("1", statRow[12])
+    }
+
+    @Test
+    fun changeEvents_deduplicatedWhenHistoryCoversQueueAndDate() {
+        val oldStatuses = slots(4 to OFF, 5 to OFF)
+        val newStatuses = slots(4 to OFF, 5 to OFF, 6 to OFF)
+        val data = appData(
+            days = listOf(
+                dayData(D1, Q6, "6.2", newStatuses),
+                dayData(D2, Q6, "6.2", newStatuses),
+            ),
+        )
+        val profiles = listOf(profile("home", "Дім", Q6, "6.2"))
+        val previous = mapOf(
+            calendarStatusKey(Q6, D1) to statusFingerprint(oldStatuses),
+            calendarStatusKey(Q6, D2) to statusFingerprint(oldStatuses),
+        )
+        val now = Instant.parse("2026-12-17T09:00:00Z").toEpochMilli()
+        val markers = computeChangeMarkers(
+            previousStatuses = previous,
+            data = data,
+            timeSeries = data.timeSeries,
+            strings = strings(),
+            profiles = profiles,
+            nowMs = now,
+            historyCoveredDates = setOf(calendarStatusKey(Q6, D1)),
+        )
+        assertEquals(listOf(D2), markers.map { it.date })
+
+        // Even if a stale marker already exists for D1, history change events win without duplicating.
+        val allMarkers = computeChangeMarkers(previous, data, data.timeSeries, strings(), profiles, now)
+        val history = mapOf(
+            Q6 to listOf(
+                version(1, Q6, "6.2", D1, oldStatuses, capturedAtMs = now - 60_000L),
+                version(2, Q6, "6.2", D1, newStatuses, capturedAtMs = now),
+            ),
+        )
+        val desired = buildDesiredCalendarEvents(now, strings(), profiles, data, history, allMarkers)
+        val d1Changes = desired.filter { it.kind == KIND_CHANGE && it.date == D1 }
+        val d2Changes = desired.filter { it.kind == KIND_CHANGE && it.date == D2 }
+        assertEquals(1, d1Changes.size)
+        assertEquals("change|home|6|$D1|2", d1Changes.single().key)
+        assertEquals(1, d2Changes.size) // marker kept as fallback when history is missing
+        assertTrue(d2Changes.single().key.startsWith("change|home|6|$D2|"))
+    }
+
+    @Test
+    fun changeEvents_useUtcInstantsAcrossDstTransitions() {
+        val prof = profile("home", "Дім", Q6, "6.2")
+        val data = appData(days = emptyList())
+        val v1Statuses = slots(4 to OFF)
+        val v2Statuses = slots(4 to OFF, 5 to OFF)
+        val v3Statuses = slots(4 to OFF, 5 to OFF, 6 to OFF)
+        val fallFirst = Instant.parse("2026-10-25T00:50:00Z").toEpochMilli() // 03:50 EEST
+        val fallSecond = Instant.parse("2026-10-25T01:50:00Z").toEpochMilli() // 03:50 EET
+        val spring = Instant.parse("2026-03-29T00:50:00Z").toEpochMilli() // 02:50 EET -> 04:05 EEST
+
+        val history = mapOf(
+            Q6 to listOf(
+                version(1, Q6, "6.2", "2026-10-25", v1Statuses, capturedAtMs = fallFirst - 60_000L),
+                version(2, Q6, "6.2", "2026-10-25", v2Statuses, capturedAtMs = fallFirst),
+                version(3, Q6, "6.2", "2026-10-25", v3Statuses, capturedAtMs = fallSecond),
+                version(4, Q6, "6.2", "2026-03-29", v1Statuses, capturedAtMs = spring - 60_000L),
+                version(5, Q6, "6.2", "2026-03-29", v2Statuses, capturedAtMs = spring),
+            ),
+        )
+        val ics = IcsBuilder.build(IcsBuildInput("1.1.0", generatedAt, strings(), listOf(prof), data, history))
+        val blocks = veventBlocks(unfoldIcs(ics))
+
+        val fall1Block = blockByUid(blocks, eventUid(changeEventKey("home", Q6, "2026-10-25", 2)))
+        assertTrue(fall1Block.contains("DTSTART:20261025T005000Z"))
+        assertTrue(fall1Block.contains("DTEND:20261025T010500Z"))
+
+        val fall2Block = blockByUid(blocks, eventUid(changeEventKey("home", Q6, "2026-10-25", 3)))
+        assertTrue(fall2Block.contains("DTSTART:20261025T015000Z"))
+        assertTrue(fall2Block.contains("DTEND:20261025T020500Z"))
+
+        val springBlock = blockByUid(blocks, eventUid(changeEventKey("home", Q6, "2026-03-29", 5)))
+        assertTrue(springBlock.contains("DTSTART:20260329T005000Z"))
+        assertTrue(springBlock.contains("DTEND:20260329T010500Z"))
+
+        val markerEvent = calendarEventsForMarkers(
+            listOf(
+                CalendarChangeMarker(
+                    key = "change|home|6|2026-10-25|aaaabbbbcccc",
+                    profileId = "home",
+                    profileName = "Дім",
+                    queueId = Q6,
+                    queueName = "6.2",
+                    date = "2026-10-25",
+                    occurredAtMs = fallFirst,
+                    description = "d",
+                ),
+            ),
+            strings(),
+        ).single()
+        assertEquals(fallFirst, markerEvent.startInstantMs)
+        assertEquals(fallFirst + 15 * 60_000L, markerEvent.endInstantMs)
+        assertEquals(LocalDateTime.of(2026, 10, 25, 3, 50), markerEvent.startLocalDateTime)
+        assertEquals(LocalDateTime.of(2026, 10, 25, 3, 5), markerEvent.endLocalDateTime)
+    }
+
+    @Test
+    fun eventUid_preventsCollisionsForNonAsciiPunctuationAndSeparators() {
+        assertEquals(
+            "energymk-outage-home-2026-12-17-4-7@energymk.local",
+            eventUid(outageEventKey("home", D1, 4, 7)),
+        )
+        val pairs = listOf(
+            outageEventKey("Київ", D1, 4, 7) to outageEventKey("Львів", D1, 4, 7),
+            outageEventKey("a!b", D1, 4, 7) to outageEventKey("a?b", D1, 4, 7),
+            outageEventKey("a--b", D1, 4, 7) to outageEventKey("a-b", D1, 4, 7),
+            outageEventKey("a-b", D1, 4, 7) to outageEventKey("a|b", D1, 4, 7),
+            outageEventKey("long_" + "a".repeat(220) + "1", D1, 4, 7) to
+                outageEventKey("long_" + "a".repeat(220) + "2", D1, 4, 7),
+        )
+        for ((k1, k2) in pairs) {
+            val u1 = eventUid(k1)
+            val u2 = eventUid(k2)
+            assertTrue("UID collision for $k1 and $k2: $u1", u1 != u2)
+            assertTrue(u1.all { it.code in 0x21..0x7E } && u1.length <= 255)
+            assertTrue(u2.all { it.code in 0x21..0x7E } && u2.length <= 255)
+        }
+    }
+
+    @Test
+    fun calendarEventBuilder_suppressesMidnightRestoreWhenNextPublishedDayStartsOff() {
+        val prof = profile("home", "Дім", Q6, "6.2")
+        val endOff = slots(46 to OFF, 47 to OFF)
+        val consecutive = appData(
+            days = listOf(
+                dayData(D1, Q6, "6.2", endOff),
+                dayData(D2, Q6, "6.2", slots(0 to SURE_OFF, 1 to Statuses.ON)),
+            ),
+        )
+        val consecutiveEvents = CalendarEventBuilder.build(generatedAt, strings(), listOf(prof), consecutive)
+        assertTrue(consecutiveEvents.none { it.key == restoreEventKey("home", D1, 48) })
+        assertTrue(consecutiveEvents.any { it.key == outageEventKey("home", D1, 46, 48) })
+
+        val nextUnpublished = appData(
+            days = listOf(
+                dayData(D1, Q6, "6.2", endOff),
+                dayData(D2, Q6, "6.2", slots(0 to OFF), hasSchedule = false),
+            ),
+        )
+        val unpublishedEvents = CalendarEventBuilder.build(generatedAt, strings(), listOf(prof), nextUnpublished)
+        assertTrue(unpublishedEvents.any { it.key == restoreEventKey("home", D1, 48) })
+
+        val nextProbably = appData(
+            days = listOf(
+                dayData(D1, Q6, "6.2", endOff),
+                dayData(D2, Q6, "6.2", slots(0 to PROBABLY)),
+            ),
+        )
+        val probablyEvents = CalendarEventBuilder.build(generatedAt, strings(), listOf(prof), nextProbably)
+        assertTrue(probablyEvents.any { it.key == restoreEventKey("home", D1, 48) })
+    }
+
+    @Test
+    fun resolveProfileQueues_ignoresNonSubQueues() {
+        val queues = listOf(
+            QueueInfo(id = 50L, name = "6", typeId = 2, type = "main", enabled = true),
+            QueueInfo(id = Q6, name = "6.2", typeId = 1, type = "sub", enabled = true),
+        )
+        val data = appData(
+            queues = queues,
+            days = listOf(
+                DayData(
+                    date = D1,
+                    dateLabel = D1,
+                    hasSchedule = true,
+                    queues = listOf(
+                        DayQueue(queueId = 50L, queueName = "6", statuses = slots(4 to OFF)),
+                        DayQueue(queueId = Q6, queueName = "6.2", statuses = slots(8 to OFF)),
+                    ),
+                ),
+            ),
+        )
+        val viaNameFallback = resolveProfileQueues(
+            listOf(profile("p1", "Fallback", 50L, "6.2")),
+            data,
+            strings(),
+        )
+        assertEquals(listOf(Q6), viaNameFallback.map { it.queueId })
+
+        val onlyNonSub = resolveProfileQueues(
+            listOf(profile("p2", "Main", 50L, "6")),
+            data,
+            strings(),
+        )
+        assertTrue(onlyNonSub.isEmpty())
+    }
+
+    @Test
+    fun icsBuilder_foldsSmallLimitsAndSanitizesControlChars() {
+        assertEquals("🎉\r\n a", IcsBuilder.foldIcsLine("🎉a", limit = 2))
+        assertEquals("a\r\n 🎉", IcsBuilder.foldIcsLine("a🎉", limit = 2))
+        assertEquals("🎉\r\n 🎉", IcsBuilder.foldIcsLine("🎉🎉", limit = 3))
+
+        val dirty = "a\u0000\u0008\tb\u000B\u000Cc\u000E\u001F\u007Fd\r\ne\nf\rg;h,i\\j"
+        assertEquals("a\tbcd\\ne\\nf\\ng\\;h\\,i\\\\j", IcsBuilder.escapeIcsText(dirty))
+
+        val ics = IcsBuilder.build(
+            IcsBuildInput(
+                appVersion = "1.1.0\r\nX-EVIL:1\u0000\u0007",
+                generatedAtMs = generatedAt,
+                strings = strings(),
+                profiles = listOf(profile("home", "Дім", Q6, "6.2")),
+                data = appData(days = emptyList()),
+            ),
+        )
+        val logical = unfoldIcs(ics)
+        assertTrue(logical.contains("PRODID:-//Energy MK//Outage Calendar 1.1.0X-EVIL:1//EN"))
+        assertTrue(logical.none { it.startsWith("X-EVIL:") })
+
+        val blankVersionIcs = IcsBuilder.build(
+            IcsBuildInput(
+                appVersion = " \r\n\u0000 ",
+                generatedAtMs = generatedAt,
+                strings = strings(),
+                profiles = listOf(profile("home", "Дім", Q6, "6.2")),
+                data = appData(days = emptyList()),
+            ),
+        )
+        assertTrue(unfoldIcs(blankVersionIcs).contains("PRODID:-//Energy MK//Outage Calendar//EN"))
+    }
+
+    @Test
+    fun calendarEventBuilder_ordersHistoryVersionsByIdNotClock() {
+        val prof = profile("home", "Дім", Q6, "6.2")
+        val before = slots(4 to OFF, 5 to OFF)
+        val after = slots(4 to OFF, 5 to OFF, 6 to OFF, 7 to OFF)
+        // Simulate clock jumping backwards between id=1 and id=2.
+        val v1 = version(1, Q6, "6.2", D1, before, capturedAtMs = 9_000_000_000L)
+        val v2 = version(2, Q6, "6.2", D1, after, capturedAtMs = 1_000_000_000L)
+        val events = CalendarEventBuilder.build(
+            nowMs = generatedAt,
+            strings = strings(),
+            profiles = listOf(prof),
+            data = appData(days = emptyList()),
+            historyByQueue = mapOf(Q6 to listOf(v2, v1)),
+        )
+        val change = events.single()
+        assertEquals("change|home|6|$D1|2", change.key)
+        assertEquals("Графік на $D1 змінено\nДодано відключення: 03:00–04:00", change.description)
     }
 }

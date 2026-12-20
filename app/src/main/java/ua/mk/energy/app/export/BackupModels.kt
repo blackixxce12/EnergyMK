@@ -24,7 +24,7 @@ import ua.mk.energy.app.i18n.AppLanguage
 @Serializable
 data class BackupPayload(
     val schemaVersion: Int = 1,
-    val appVersion: String = "1.1.0",
+    val appVersion: String = "",
     val createdAtMs: Long = 0L,
     val profiles: List<AddressProfile> = emptyList(),
     val activeProfileId: String = AddressProfile.DEFAULT_ID,
@@ -45,9 +45,14 @@ data class BackupPayload(
  */
 object BackupManager {
     const val CURRENT_SCHEMA = 1
-    const val DEFAULT_APP_VERSION = "1.1.0"
+    const val DEFAULT_APP_VERSION = ""
     const val MAX_RECENT_ADDRESSES = 8
     const val MAX_COMPARE_QUEUES = 4
+    const val MAX_APP_VERSION_LENGTH = 32
+    const val MAX_QUEUE_NAME_LENGTH = 32
+    const val MAX_RECENT_LABEL_LENGTH = AddressProfile.MAX_ADDRESS_LENGTH
+    /** 2100-01-01T00:00:00Z; timestamps outside `0..MAX_REASONABLE_EPOCH_MS` normalize to `0L`. */
+    const val MAX_REASONABLE_EPOCH_MS = 4_102_444_800_000L
 
     private val DEFAULT_COMPARE_QUEUES = listOf("6.2", "3.1", "6.1")
     private val ALLOWED_THEMES = setOf("system", "light", "dark")
@@ -82,8 +87,8 @@ object BackupManager {
         val active = profiles.firstOrNull { it.id == prefs.activeProfileId } ?: profiles.first()
         return BackupPayload(
             schemaVersion = CURRENT_SCHEMA,
-            appVersion = appVersion.trim().ifBlank { DEFAULT_APP_VERSION },
-            createdAtMs = nowMs.coerceAtLeast(0L),
+            appVersion = sanitizeText(appVersion, MAX_APP_VERSION_LENGTH),
+            createdAtMs = sanitizeTimestamp(nowMs),
             profiles = profiles,
             activeProfileId = active.id,
             compareQueues = sanitizeCompareQueues(prefs.compareQueues),
@@ -126,8 +131,8 @@ object BackupManager {
         val active = profiles.firstOrNull { it.id == decoded.activeProfileId } ?: profiles.first()
         return BackupPayload(
             schemaVersion = CURRENT_SCHEMA,
-            appVersion = decoded.appVersion.trim().ifBlank { DEFAULT_APP_VERSION },
-            createdAtMs = decoded.createdAtMs.coerceAtLeast(0L),
+            appVersion = sanitizeText(decoded.appVersion, MAX_APP_VERSION_LENGTH),
+            createdAtMs = sanitizeTimestamp(decoded.createdAtMs),
             profiles = profiles,
             activeProfileId = active.id,
             compareQueues = sanitizeCompareQueues(decoded.compareQueues),
@@ -150,7 +155,7 @@ object BackupManager {
             .take(AddressProfile.MAX_PROFILES)
 
     private fun sanitizeCompareQueues(queues: List<String>): List<String> {
-        val cleaned = queues.map { it.trim() }
+        val cleaned = queues.map { sanitizeText(it, MAX_QUEUE_NAME_LENGTH) }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(MAX_COMPARE_QUEUES)
@@ -160,15 +165,24 @@ object BackupManager {
     private fun sanitizeRecents(recents: List<RecentAddress>): List<RecentAddress> = recents
         .map {
             it.copy(
-                label = it.label.trim(),
-                queueName = it.queueName.trim(),
+                label = sanitizeText(it.label, MAX_RECENT_LABEL_LENGTH),
+                queueName = sanitizeText(it.queueName, MAX_QUEUE_NAME_LENGTH),
                 queueId = it.queueId.coerceAtLeast(0L),
-                savedAt = it.savedAt.coerceAtLeast(0L),
+                savedAt = sanitizeTimestamp(it.savedAt),
             )
         }
         .filter { it.label.isNotEmpty() && it.queueName.isNotEmpty() }
         .distinctBy { Triple(it.label, it.queueName, it.queueId) }
         .take(MAX_RECENT_ADDRESSES)
+
+    private fun sanitizeText(value: String, maxLength: Int): String = value
+        .filter { ch -> ch.code >= 0x20 && ch.code != 0x7F }
+        .trim()
+        .take(maxLength)
+        .trimEnd()
+
+    private fun sanitizeTimestamp(ms: Long): Long =
+        if (ms in 0L..MAX_REASONABLE_EPOCH_MS) ms else 0L
 
     private fun normalizeTheme(mode: String): String {
         val normalized = mode.trim().lowercase(Locale.ROOT)

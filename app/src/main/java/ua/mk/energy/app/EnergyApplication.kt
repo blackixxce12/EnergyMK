@@ -1,12 +1,16 @@
 package ua.mk.energy.app
 
 import android.app.Application
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ua.mk.energy.app.data.EnergyRepository
 import ua.mk.energy.app.data.UserPreferences
+import ua.mk.energy.app.history.ScheduleHistoryStore
 import ua.mk.energy.app.i18n.AppLanguage
 import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.notifications.EnergyNotifications
@@ -17,6 +21,11 @@ class EnergyApplication : Application() {
         private set
     lateinit var preferences: UserPreferences
         private set
+    val historyStore: ScheduleHistoryStore by lazy { ScheduleHistoryStore(this) }
+
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -26,19 +35,25 @@ class EnergyApplication : Application() {
         // language once DataStore has been read (there is no synchronous access
         // to preferences during Application.onCreate). Never overwrite an
         // existing channel with the hard-coded default before that read.
-        // Non-destructive: keeps the periodic worker and only creates a boundary
-        // chain if none is pending/running (a cold process start for a pending
-        // boundary job must not cancel that very job).
-        BackgroundWork.ensureScheduled(this)
-        CoroutineScope(Dispatchers.IO).launch {
-            val language = runCatching { preferences.flow.first().language }
-                .getOrDefault(AppLanguage.UK)
-            EnergyNotifications.createChannels(
-                this@EnergyApplication,
-                AppStrings.forLanguage(this@EnergyApplication, language),
-            )
-            // Reconciles the selected background mode (WorkManager / exact
-            // alarms / foreground service) without cancelling pending work.
+        appScope.launch {
+            val language = try {
+                preferences.flow.first().language
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                AppLanguage.UK
+            }
+            val strings = try {
+                AppStrings.forLanguage(this@EnergyApplication, language)
+            } catch (_: Throwable) {
+                null
+            }
+            if (strings != null) {
+                EnergyNotifications.createChannels(this@EnergyApplication, strings)
+            }
+            // Single startup entry point: reconciles the selected background mode
+            // (WorkManager / exact alarms / foreground service) without cancelling
+            // pending work or double-scheduling the boundary chain on cold start.
             BackgroundWork.syncMode(this@EnergyApplication)
         }
     }

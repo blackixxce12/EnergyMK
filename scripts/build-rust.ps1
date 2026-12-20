@@ -17,15 +17,17 @@ $root = Split-Path -Path $PSScriptRoot -Parent
 $crate = Join-Path $root "rust\energy-core"
 $outDir = Join-Path $root "app\src\main\jniLibs"
 
-if (-not $env:ANDROID_HOME) {
-    throw "ANDROID_HOME is not set. Point it to your Android SDK installation."
+if ([string]::IsNullOrWhiteSpace($env:ANDROID_HOME) -or -not (Test-Path -LiteralPath $env:ANDROID_HOME -PathType Container)) {
+    throw "ANDROID_HOME is not set or does not exist. Point it to your Android SDK installation."
 }
-if (-not $env:ANDROID_NDK_HOME) {
+if ($null -eq $env:ANDROID_NDK_HOME -or $env:ANDROID_NDK_HOME.Length -eq 0) {
     $candidate = Join-Path $env:ANDROID_HOME "ndk\30.0.16248370"
-    if (-not (Test-Path -LiteralPath $candidate)) {
+    if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
         throw "NDK 30.0.16248370 not found at $candidate. Set ANDROID_NDK_HOME."
     }
     $env:ANDROID_NDK_HOME = $candidate
+} elseif ([string]::IsNullOrWhiteSpace($env:ANDROID_NDK_HOME) -or -not (Test-Path -LiteralPath $env:ANDROID_NDK_HOME -PathType Container)) {
+    throw "ANDROID_NDK_HOME must be a non-empty path to an existing directory: '$($env:ANDROID_NDK_HOME)'"
 }
 
 $targets = switch ($Abi) {
@@ -39,7 +41,7 @@ $targets = switch ($Abi) {
 # CARGO_ENCODED_RUSTFLAGS variable, which keeps paths with spaces intact.
 $userHome = $env:USERPROFILE
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userHome ".cargo" }
-$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $encodedFlags = @(
     "-C", "link-arg=-Wl,-z,max-page-size=16384",
     "-C", "link-arg=-Wl,-z,common-page-size=16384",
@@ -48,10 +50,10 @@ $encodedFlags = @(
     "--remap-path-prefix=$projectRoot=/project"
 ) -join ([string][char]0x1F)
 $previousEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
-$env:CARGO_ENCODED_RUSTFLAGS = $encodedFlags
 
-Push-Location $crate
+Push-Location -LiteralPath $crate
 try {
+    $env:CARGO_ENCODED_RUSTFLAGS = $encodedFlags
     foreach ($target in $targets) {
         Write-Host "Building libenergy_core.so for $target (API $Platform)..."
         # Cargo writes progress to stderr; Windows PowerShell 5.1 with
@@ -60,7 +62,7 @@ try {
         $previousPreference = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
         try {
-            & cargo ndk -t $target -P $Platform -o $outDir build --release --lib
+            & cargo ndk -t $target -P $Platform -o $outDir build --release --locked --lib
             $cargoExit = $LASTEXITCODE
         }
         finally {
@@ -70,10 +72,64 @@ try {
     }
 }
 finally {
-    Pop-Location
     $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedFlags
+    Pop-Location
 }
 
-Get-ChildItem -Path $outDir -Recurse -Filter "libenergy_core.so" |
+$readelf = $null
+$prebuiltRoot = Join-Path $env:ANDROID_NDK_HOME "toolchains\llvm\prebuilt"
+if (Test-Path -LiteralPath $prebuiltRoot -PathType Container) {
+    foreach ($hostDir in (Get-ChildItem -LiteralPath $prebuiltRoot -Directory)) {
+        foreach ($name in @("llvm-readelf.exe", "llvm-readelf")) {
+            $candidate = Join-Path (Join-Path $hostDir.FullName "bin") $name
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $readelf = $candidate
+                break
+            }
+        }
+        if ($readelf) { break }
+    }
+}
+
+if (-not $readelf) {
+    throw "llvm-readelf not found under $prebuiltRoot; cannot verify 16 KB ELF alignment. Set ANDROID_NDK_HOME to a complete NDK."
+}
+foreach ($target in $targets) {
+    $soPath = Join-Path (Join-Path $outDir $target) "libenergy_core.so"
+    if (-not (Test-Path -LiteralPath $soPath -PathType Leaf)) {
+        throw "Expected built library not found: $soPath"
+    }
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $phOutput = & $readelf -lW $soPath
+        $readelfExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($readelfExit -ne 0) {
+        throw "llvm-readelf failed for $soPath (exit code $readelfExit)"
+    }
+    $loadLines = @($phOutput | Where-Object { $_ -match '^\s*LOAD\s+' })
+    if ($loadLines.Count -eq 0) {
+        throw "No PT_LOAD segments found in $soPath"
+    }
+    foreach ($line in $loadLines) {
+        $parts = $line.Trim() -split '\s+'
+        $alignToken = $parts[-1]
+        $align = if ($alignToken -match '^0[xX]') {
+            [Convert]::ToInt64($alignToken.Substring(2), 16)
+        } else {
+            [Convert]::ToInt64($alignToken)
+        }
+        if ($align -lt 0x4000) {
+            throw "PT_LOAD p_align ($alignToken) is less than 0x4000 in $soPath"
+        }
+    }
+    Write-Host "Verified 16 KB PT_LOAD alignment: $target"
+}
+
+Get-ChildItem -LiteralPath $outDir -Recurse -Filter "libenergy_core.so" |
     Select-Object FullName, Length |
     Format-Table -AutoSize

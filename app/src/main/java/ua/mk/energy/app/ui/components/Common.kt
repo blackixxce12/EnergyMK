@@ -39,10 +39,16 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -308,12 +314,14 @@ fun SectionHeader(
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+    val fontScale = LocalDensity.current.fontScale
+    val headerText: @Composable (Modifier) -> Unit = { colModifier ->
+        Column(modifier = colModifier) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
@@ -323,9 +331,25 @@ fun SectionHeader(
                 )
             }
         }
-        if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
+    }
+    if (trailing != null && fontScale >= 1.5f) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            headerText(Modifier.fillMaxWidth())
             trailing()
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            headerText(Modifier.weight(1f))
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                trailing()
+            }
         }
     }
 }
@@ -427,7 +451,7 @@ fun QueueChipFlow(
 fun KyivChip(modifier: Modifier = Modifier, nowMs: Long = System.currentTimeMillis()) {
     val s = LocalAppStrings.current
     Surface(
-        modifier = modifier.semantics {
+        modifier = modifier.clearAndSetSemantics {
             contentDescription = s.kyivChipA11y(KyivTime.utcOffsetLabel(nowMs))
         },
         shape = RoundedCornerShape(50),
@@ -460,45 +484,80 @@ fun ErrorBanner(
     val s = LocalAppStrings.current
     val effectiveTitle = title ?: s.errorRefreshTitle
     val effectiveRetry = retryLabel ?: s.actionRetry
+    val fontScale = LocalDensity.current.fontScale
+    val retryButton: @Composable (() -> Unit, Modifier) -> Unit = { action, btnModifier ->
+        TextButton(onClick = action, enabled = !isRetrying, modifier = btnModifier) {
+            if (isRetrying) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .semantics { stateDescription = s.actionLoading },
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            } else {
+                Text(effectiveRetry, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    }
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            MsIcon(
-                R.drawable.ic_ms_cloud_off,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(22.dp),
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(effectiveTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.size(2.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
-                )
-            }
-            if (onRetry != null) {
-                TextButton(onClick = onRetry, enabled = !isRetrying) {
-                    if (isRetrying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
+        if (onRetry != null && fontScale >= 1.5f) {
+            Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    MsIcon(
+                        R.drawable.ic_ms_cloud_off,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp),
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(effectiveTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.size(2.dp))
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
-                    } else {
-                        Text(effectiveRetry, color = MaterialTheme.colorScheme.onErrorContainer)
                     }
+                }
+                Spacer(Modifier.size(4.dp))
+                retryButton(onRetry, Modifier.align(Alignment.End))
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                MsIcon(
+                    R.drawable.ic_ms_cloud_off,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(22.dp),
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(effectiveTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.size(2.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                if (onRetry != null) {
+                    retryButton(onRetry, Modifier)
                 }
             }
         }
@@ -515,26 +574,45 @@ fun NoticeBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
+    val fontScale = LocalDensity.current.fontScale
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = containerColor,
         contentColor = contentColor,
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MsIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = contentColor)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-            )
-            if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) {
+        if (actionLabel != null && onAction != null && fontScale >= 1.5f) {
+            Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    MsIcon(icon, contentDescription = null, modifier = Modifier.padding(top = 2.dp).size(20.dp), tint = contentColor)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.size(4.dp))
+                TextButton(onClick = onAction, modifier = Modifier.align(Alignment.End)) {
                     Text(actionLabel, color = contentColor, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MsIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = contentColor)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                if (actionLabel != null && onAction != null) {
+                    TextButton(onClick = onAction) {
+                        Text(actionLabel, color = contentColor, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -546,7 +624,8 @@ fun LoadingBlock(text: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 36.dp),
+            .padding(vertical = 36.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CircularProgressIndicator(modifier = Modifier.size(36.dp), strokeWidth = 3.dp)
@@ -580,7 +659,7 @@ fun SelectableRow(
     }
     Row(
         modifier = base
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (subtitle != null) 72.dp else 56.dp)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

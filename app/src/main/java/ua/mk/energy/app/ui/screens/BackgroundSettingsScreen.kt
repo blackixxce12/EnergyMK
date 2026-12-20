@@ -28,8 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -200,13 +202,16 @@ fun BackgroundSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = Mo
     var notificationsAllowed by remember { mutableStateOf(bgNotificationsAllowedBySystem(context)) }
     var batteryUnrestricted by remember { mutableStateOf(bgIsIgnoringBatteryOptimizations(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        exactAllowed = bgCanScheduleExactAlarms(context)
+        val updatedExact = bgCanScheduleExactAlarms(context)
+        val exactChanged = updatedExact != exactAllowed
+        exactAllowed = updatedExact
         notificationsAllowed = bgNotificationsAllowedBySystem(context)
         batteryUnrestricted = bgIsIgnoringBatteryOptimizations(context)
         // Access to exact alarms may have just been granted/revoked in system
-        // settings; reconcile the scheduler immediately instead of waiting for
-        // the next manual mode change.
-        viewModel.rescheduleBackground()
+        // settings; reconcile the scheduler only when that permission changed.
+        if (exactChanged && mode == BackgroundModes.EXACT) {
+            viewModel.rescheduleBackground()
+        }
     }
 
     LazyColumn(
@@ -236,6 +241,7 @@ fun BackgroundSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = Mo
                         Text(
                             text = s.raw(R.string.bg_intro_title),
                             style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -278,12 +284,19 @@ fun BackgroundSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = Mo
             SectionHeader(title = s.raw(R.string.bg_section_title))
         }
 
-        items(BgModeSpecs, key = { "bg-mode-${it.key}" }) { spec ->
-            BgModeCard(
-                spec = spec,
-                selected = mode == spec.key,
-                onSelect = { viewModel.setBackgroundMode(spec.key) },
-            )
+        item(key = "bg-modes") {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BgModeSpecs.forEach { spec ->
+                    BgModeCard(
+                        spec = spec,
+                        selected = mode == spec.key,
+                        onSelect = { viewModel.setBackgroundMode(spec.key) },
+                    )
+                }
+            }
         }
 
         item(key = "bg-status") {
@@ -292,12 +305,12 @@ fun BackgroundSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = Mo
                 exactSupported = exactSupported,
                 exactAllowed = exactAllowed,
                 notificationsAllowed = notificationsAllowed,
+                notificationsPrefEnabled = prefs.notificationsEnabled,
                 batteryUnrestricted = batteryUnrestricted,
                 onRequestExact = { bgOpenExactAlarmSettings(context) },
                 onOpenNotifications = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_SETTINGS) },
                 onOpenBattery = { bgOpenBatterySettings(context) },
                 onOpenDiagnostics = { viewModel.openSubScreen(AppSubScreen.DIAGNOSTICS) },
-                onOpenRules = { viewModel.openSubScreen(AppSubScreen.NOTIFICATION_SETTINGS) },
             )
         }
 
@@ -322,7 +335,9 @@ fun BackgroundSettingsScreen(viewModel: EnergyViewModel, modifier: Modifier = Mo
                     Text(
                         text = s.raw(R.string.bg_limits_title),
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -367,13 +382,13 @@ private fun BgModeCard(
         MaterialTheme.colorScheme.onSurface
     }
     val bodyColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+        MaterialTheme.colorScheme.onPrimaryContainer
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val proIconTint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else statusColors.on
     val conIconTint = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+        MaterialTheme.colorScheme.onPrimaryContainer
     } else {
         MaterialTheme.colorScheme.tertiary
     }
@@ -497,16 +512,14 @@ private fun BgStatusCard(
     exactSupported: Boolean,
     exactAllowed: Boolean,
     notificationsAllowed: Boolean,
+    notificationsPrefEnabled: Boolean,
     batteryUnrestricted: Boolean,
     onRequestExact: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenDiagnostics: () -> Unit,
-    onOpenRules: () -> Unit,
 ) {
     val s = LocalAppStrings.current
-    val statusColors = LocalEnergyStatusColors.current
-    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     EnergyCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -527,21 +540,25 @@ private fun BgStatusCard(
             Text(
                 text = s.raw(R.string.bg_status_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
             )
         }
         Spacer(Modifier.height(12.dp))
 
         // Exact alarms
-        val exactOk = !exactSupported || exactAllowed
+        val exactNeeded = exactSupported && mode == BackgroundModes.EXACT
+        val exactOk = !exactNeeded || exactAllowed
         BgStatusRow(
             ok = exactOk,
             text = when {
                 !exactSupported -> s.raw(R.string.bg_exact_status_not_needed)
+                mode != BackgroundModes.EXACT -> s.raw(R.string.bg_exact_status_not_needed_mode)
                 exactAllowed -> s.raw(R.string.bg_exact_status_allowed)
                 else -> s.raw(R.string.bg_exact_status_denied)
             },
-            detail = if (exactSupported && mode == BackgroundModes.EXACT && exactAllowed) {
+            detail = if (exactNeeded && exactAllowed) {
                 s.raw(R.string.bg_exact_active_line)
             } else {
                 null
@@ -575,18 +592,23 @@ private fun BgStatusCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = dividerColor)
+        HorizontalDivider()
         Spacer(Modifier.height(12.dp))
 
-        // Notification permission and channel
+        // Notification permission, channel and in-app master switch
+        val notificationsEffective = notificationsAllowed && notificationsPrefEnabled
         BgStatusRow(
-            ok = notificationsAllowed,
-            text = if (notificationsAllowed) {
+            ok = notificationsEffective,
+            text = if (notificationsEffective) {
                 s.raw(R.string.bg_notif_status_allowed)
             } else {
                 s.raw(R.string.bg_notif_status_denied)
             },
-            detail = if (notificationsAllowed) null else s.raw(R.string.bg_notif_denied_hint),
+            detail = when {
+                notificationsEffective -> null
+                !notificationsAllowed -> s.raw(R.string.bg_notif_denied_hint)
+                else -> s.raw(R.string.nset_summary_master_off)
+            },
         )
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
@@ -606,7 +628,7 @@ private fun BgStatusCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = dividerColor)
+        HorizontalDivider()
         Spacer(Modifier.height(12.dp))
 
         // Battery optimization
@@ -639,47 +661,25 @@ private fun BgStatusCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = dividerColor)
+        HorizontalDivider()
         Spacer(Modifier.height(12.dp))
 
-        Row(
+        OutlinedButton(
+            onClick = onOpenDiagnostics,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(
-                onClick = onOpenDiagnostics,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                MsIcon(
-                    R.drawable.ic_ms_list_alt,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = s.raw(R.string.bg_link_diagnostics),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            }
-            OutlinedButton(
-                onClick = onOpenRules,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                MsIcon(
-                    R.drawable.ic_ms_tune,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = s.raw(R.string.bg_link_rules),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            }
+            MsIcon(
+                R.drawable.ic_ms_list_alt,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = s.raw(R.string.bg_link_diagnostics),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
+            )
         }
     }
 }

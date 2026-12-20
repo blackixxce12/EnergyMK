@@ -30,14 +30,8 @@ class BackgroundRefreshWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? EnergyApplication ?: return Result.success()
         return try {
-            runWork(app)
-            rearmBoundaryChain(app)
-            Result.success()
-        } catch (ce: CancellationException) {
-            // A genuinely newer worker replaced this one; let the cancellation propagate.
-            throw ce
-        } catch (_: Throwable) {
-            // Re-arm even after an unexpected failure so the next boundary is covered.
+            // Re-arm the alternate boundary chain (or self-heal from periodic work)
+            // before runWork() so cancellation mid-refresh cannot break the chain.
             try {
                 rearmBoundaryChain(app)
             } catch (ce: CancellationException) {
@@ -45,22 +39,36 @@ class BackgroundRefreshWorker(
             } catch (_: Throwable) {
                 // Scheduling is best effort.
             }
+            runWork(app)
+            Result.success()
+        } catch (ce: CancellationException) {
+            // A genuinely newer worker replaced this one; let the cancellation propagate.
+            throw ce
+        } catch (_: Throwable) {
             Result.success()
         }
     }
 
     /**
-     * Slot-boundary workers alternate unique names (A → B → A …). Only those
-     * workers carry [BackgroundWork.KEY_NEXT_CHECK_NAME]; periodic, immediate
-     * and alert workers leave the existing boundary chain untouched.
+     * Slot-boundary workers alternate unique names (A → B → A …). Periodic
+     * workers also self-heal the periodic/boundary chain if both A and B are
+     * inactive. Immediate and alert workers leave the boundary chain untouched.
      */
     private suspend fun rearmBoundaryChain(app: EnergyApplication) {
-        val nextUniqueName = inputData.getString(BackgroundWork.KEY_NEXT_CHECK_NAME) ?: return
-        BackgroundWork.rearmNextBoundary(
-            context = app,
-            nextUniqueName = nextUniqueName,
-            nowMs = System.currentTimeMillis(),
-        )
+        val nextUniqueName = inputData.getString(BackgroundWork.KEY_NEXT_CHECK_NAME)
+        if (nextUniqueName != null) {
+            BackgroundWork.rearmNextBoundary(
+                context = app,
+                nextUniqueName = nextUniqueName,
+                nowMs = System.currentTimeMillis(),
+            )
+            return
+        }
+        val alertOnly = inputData.getBoolean(BackgroundWork.KEY_ALERT_ONLY, false)
+        val force = inputData.getBoolean(BackgroundWork.KEY_FORCE, false)
+        if (!alertOnly && !force) {
+            BackgroundWork.ensureScheduledBlocking(app)
+        }
     }
 
     private suspend fun runWork(app: EnergyApplication) {

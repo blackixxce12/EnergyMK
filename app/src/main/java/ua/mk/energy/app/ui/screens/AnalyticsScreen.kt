@@ -40,6 +40,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -134,6 +137,7 @@ fun AnalyticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     val todayIso = coarseNow.date
     val todayKyiv = data.todayKyiv.takeIf { it.isNotBlank() }
     val defaultDate = when {
+        publishedDays.any { it.date == todayIso } -> todayIso
         todayKyiv != null && publishedDays.any { it.date == todayKyiv } -> todayKyiv
         else -> publishedDays.firstOrNull { it.date >= todayIso }?.date
             ?: publishedDays.lastOrNull()?.date
@@ -197,22 +201,62 @@ fun AnalyticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                 ) {
                     val tabLabels = listOf(s.raw(R.string.an_tab_stats), s.raw(R.string.an_tab_analyzer))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        tabLabels.forEachIndexed { index, label ->
-                            SegmentedButton(
-                                selected = tabIndex == index,
-                                onClick = { tabIndex = index },
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabLabels.size),
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (tabIndex == index) FontWeight.Bold else FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                    )
-                                },
-                            )
+                    // Segmented buttons clip at larger fonts; switch to wrapping chips instead.
+                    val largeFont = LocalDensity.current.fontScale >= 1.25f
+                    if (largeFont) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            tabLabels.forEachIndexed { index, label ->
+                                val isSelected = tabIndex == index
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { tabIndex = index },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                    leadingIcon = if (isSelected) {
+                                        {
+                                            MsIcon(
+                                                R.drawable.ic_ms_check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                )
+                            }
+                        }
+                    } else {
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            tabLabels.forEachIndexed { index, label ->
+                                SegmentedButton(
+                                    selected = tabIndex == index,
+                                    onClick = { tabIndex = index },
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = tabLabels.size),
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (tabIndex == index) FontWeight.Bold else FontWeight.Medium,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -220,12 +264,17 @@ fun AnalyticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        PullToRefreshBox(
+            isRefreshing = dataState.refreshing,
+            onRefresh = { viewModel.refresh(true) },
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             item(key = "address-header") {
                 ActiveAddressHeader(
                     profileName = profileName,
@@ -367,6 +416,7 @@ fun AnalyticsScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        }
     }
 }
 
@@ -437,7 +487,11 @@ private fun AnalyticsEmptyCard(icon: Int, title: String, text: String) {
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = text,
@@ -613,7 +667,7 @@ private fun MetricCard(
             Text(
                 text = supporting,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = content.copy(alpha = 0.85f),
+                color = content,
             )
         }
     }
@@ -703,7 +757,7 @@ private fun OutageDynamicsRow(day: DayScheduleAnalytics, maxOff: Int, barColor: 
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = s.raw(R.string.an_dynamics_windows, day.outageWindows),
+                text = s.rawQuantity(R.plurals.an_dynamics_windows, day.outageWindows, day.outageWindows),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -745,6 +799,7 @@ private fun ScheduleDisclaimerCard() {
                     text = s.raw(R.string.an_disclaimer_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -870,7 +925,7 @@ private fun HeroSummaryCard(
                 text = s.raw(R.string.an_hero_title, KyivTime.formatDateLabel(activeDate)),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -1302,8 +1357,9 @@ private fun ComfortIdentity(metrics: ComfortMetrics, modifier: Modifier = Modifi
 
 @Composable
 private fun ComfortScore(score: Int) {
+    val s = LocalAppStrings.current
     Text(
-        text = "$score / 100",
+        text = s.raw(R.string.cmp_comfort_score, score),
         style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
         fontWeight = FontWeight.Bold,
         maxLines = 1,
@@ -1380,7 +1436,7 @@ private fun ComfortFormulaCard(showChangeQueues: Boolean, onOpenCompare: () -> U
             Text(
                 text = s.raw(R.string.an_formula_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
         }
         Spacer(Modifier.height(10.dp))

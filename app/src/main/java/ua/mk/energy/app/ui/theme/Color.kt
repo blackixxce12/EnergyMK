@@ -33,20 +33,20 @@ data class EnergyStatusColors(
 )
 
 val LightStatusColors = EnergyStatusColors(
-    on = Color(0xFF1B8A4B),
+    on = Color(0xFF167C42),
     onContainer = Color(0xFFC6F3D5),
     onOnContainer = Color(0xFF07351B),
     probably = Color(0xFF9A6400),
     probablyContainer = Color(0xFFFFE08A),
     onProbablyContainer = Color(0xFF3D2800),
-    probablyStripe = Color(0xFFD99A0B),
+    probablyStripe = Color(0xFFB37400),
     off = Color(0xFFC0392B),
     offContainer = Color(0xFFFFDAD6),
     onOffContainer = Color(0xFF410002),
     sureOff = Color(0xFF9B1C1C),
     onAccent = Color(0xFFFFFFFF),
-    pairA = Color(0xFF2F6FDE),
-    pairB = Color(0xFF8B5CF6),
+    pairA = Color(0xFF2563EB),
+    pairB = Color(0xFF7C3AED),
 )
 
 val DarkStatusColors = EnergyStatusColors(
@@ -61,7 +61,7 @@ val DarkStatusColors = EnergyStatusColors(
     offContainer = Color(0xFF6E1414),
     onOffContainer = Color(0xFFFFDAD6),
     sureOff = Color(0xFFFF6B6B),
-    onAccent = Color(0xFF0B1220),
+    onAccent = Color(0xFF0F141A),
     pairA = Color(0xFF8AB4F8),
     pairB = Color(0xFFC58AF9),
 )

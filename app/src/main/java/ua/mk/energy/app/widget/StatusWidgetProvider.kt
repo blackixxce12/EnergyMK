@@ -3,10 +3,12 @@ package ua.mk.energy.app.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Compact "power status" widget: current status for the selected queue, time
@@ -34,6 +36,11 @@ class StatusWidgetProvider : AppWidgetProvider() {
                 // Config cleanup is best effort.
             }
             WidgetSnapshots.remove(id)
+            try {
+                WidgetRenderer.cancelPendingIntents(context, id, isSchedule = false)
+            } catch (_: Throwable) {
+                // PendingIntent cleanup is best effort.
+            }
         }
         super.onDeleted(context, appWidgetIds)
     }
@@ -50,13 +57,9 @@ class StatusWidgetProvider : AppWidgetProvider() {
 
     private fun runAsyncUpdate(context: Context) {
         val pendingResult = goAsync()
-        val appContext = context.applicationContext ?: context
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                WidgetUpdater.updateAllNow(appContext)
-            } catch (_: Throwable) {
-                // Widget updates are best effort.
-            } finally {
+        val finished = AtomicBoolean(false)
+        fun finishOnce() {
+            if (finished.compareAndSet(false, true)) {
                 try {
                     pendingResult.finish()
                 } catch (_: Throwable) {
@@ -64,5 +67,21 @@ class StatusWidgetProvider : AppWidgetProvider() {
                 }
             }
         }
+        val appContext = context.applicationContext ?: context
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                withTimeoutOrNull(UPDATE_TIMEOUT_MS) {
+                    WidgetUpdater.updateAllNow(appContext)
+                }
+            } catch (_: Throwable) {
+                // Widget updates are best effort.
+            } finally {
+                finishOnce()
+            }
+        }
+    }
+
+    companion object {
+        private const val UPDATE_TIMEOUT_MS = 8_000L
     }
 }

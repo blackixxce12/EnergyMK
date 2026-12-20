@@ -19,6 +19,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import ua.mk.energy.app.BuildConfig
 import ua.mk.energy.app.core.AddressProfile
 import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.AppJson
@@ -123,6 +124,7 @@ fun computeChangeMarkers(
     profiles: List<AddressProfile>,
     nowMs: Long,
     existingMarkers: List<CalendarChangeMarker> = emptyList(),
+    historyCoveredDates: Set<String> = emptySet(),
 ): List<CalendarChangeMarker> {
     if (previousStatuses.isEmpty()) return emptyList()
     val result = ArrayList<CalendarChangeMarker>()
@@ -130,7 +132,9 @@ fun computeChangeMarkers(
     val days = data.days.filter { it.hasSchedule }.sortedBy { it.date }
     for (target in targets) {
         for (day in days) {
-            val previousRaw = previousStatuses[calendarStatusKey(target.queueId, day.date)] ?: continue
+            val statusKey = calendarStatusKey(target.queueId, day.date)
+            if (statusKey in historyCoveredDates) continue
+            val previousRaw = previousStatuses[statusKey] ?: continue
             val previousStatusesList = normalizeStoredStatuses(previousRaw)
             val previousFingerprint = statusFingerprint(previousStatusesList)
             val currentStatuses = day.statusesFor(target.queueId)
@@ -211,7 +215,8 @@ fun calendarEventsForMarkers(
     markers: List<CalendarChangeMarker>,
     strings: CalendarStrings,
 ): List<CalendarEvent> = markers.map { marker ->
-    val start = epochMsToKyivLocal(marker.occurredAtMs)
+    val startMs = marker.occurredAtMs
+    val endMs = startMs + CalendarEventBuilder.CHANGE_DURATION_MINUTES * 60_000L
     CalendarEvent(
         key = marker.key,
         uid = eventUid(marker.key),
@@ -222,18 +227,21 @@ fun calendarEventsForMarkers(
         date = marker.date,
         title = "${strings.changePrefix}: ${marker.profileName} (${marker.queueName})",
         description = marker.description,
-        startLocalDateTime = start,
-        endLocalDateTime = start.plusMinutes(CalendarEventBuilder.CHANGE_DURATION_MINUTES),
+        startLocalDateTime = epochMsToKyivLocal(startMs),
+        endLocalDateTime = epochMsToKyivLocal(endMs),
         sequence = marker.sequence,
         lastModifiedMs = marker.occurredAtMs,
         availability = AVAILABILITY_FREE,
         kind = KIND_CHANGE,
+        startInstantMs = startMs,
+        endInstantMs = endMs,
     )
 }
 
 /**
  * Desired event list for a sync: [CalendarEventBuilder.build] plus marker
- * events, deduplicated by key (builder events win) and sorted by start time.
+ * events for queue/days not already covered by history change events,
+ * deduplicated by key (builder events win) and sorted by start time.
  */
 fun buildDesiredCalendarEvents(
     nowMs: Long,
@@ -244,6 +252,7 @@ fun buildDesiredCalendarEvents(
     markers: List<CalendarChangeMarker> = emptyList(),
 ): List<CalendarEvent> {
     val byKey = LinkedHashMap<String, CalendarEvent>()
+    val historyChangeCovered = HashSet<String>()
     for (event in CalendarEventBuilder.build(
         nowMs = nowMs,
         strings = strings,
@@ -253,8 +262,12 @@ fun buildDesiredCalendarEvents(
         historyByQueue = historyByQueue,
     )) {
         byKey[event.key] = event
+        if (event.kind == KIND_CHANGE) {
+            historyChangeCovered += calendarStatusKey(event.queueId, event.date)
+        }
     }
     for (event in calendarEventsForMarkers(markers, strings)) {
+        if (calendarStatusKey(event.queueId, event.date) in historyChangeCovered) continue
         if (event.key !in byKey) byKey[event.key] = event
     }
     return byKey.values.sortedWith(compareBy<CalendarEvent> { it.startLocalDateTime }.thenBy { it.key })
@@ -418,7 +431,8 @@ object CalendarSyncManager {
     const val ERROR_NO_CALENDAR = "no_calendar"
     const val ERROR_FAILED = "failed"
 
-    const val EVENT_URI_PREFIX = "energymk://event/"
+    val EVENT_URI_PREFIX: String =
+        if (BuildConfig.DEBUG) "energymk-debug://event/" else "energymk://event/"
 
     /** Serializes every calendar sync pass (manual, auto and legacy callers). */
     private val syncMutex = Mutex()
@@ -447,11 +461,13 @@ object CalendarSyncManager {
      * Two-way reconciliation of the desired Energy MK events with the one
      * writable visible calendar (primary / highest access first).
      *
-     * Events are identified by `CUSTOM_APP_URI = energymk://event/<key>`:
+     * Events are identified by `CUSTOM_APP_URI = <EVENT_URI_PREFIX><key>` and
+     * scoped by `CUSTOM_APP_PACKAGE`:
      * changed events are updated, new ones inserted, stale or duplicate ones
      * deleted. On success the new status fingerprints and merged change
      * markers are persisted; change markers are only produced when a previous
-     * successful sync exists and the published statuses for a queue/day differ.
+     * successful sync exists, no history change versions cover the queue/day,
+     * and the published statuses for a queue/day differ.
      */
     suspend fun sync(
         context: Context,
@@ -489,6 +505,12 @@ object CalendarSyncManager {
             val nowMs = System.currentTimeMillis()
             val storedStatuses = CalendarSyncStore.loadLastStatuses(context)
             val storedMarkers = CalendarSyncStore.loadMarkers(context)
+            val historyCoveredDates = historyByQueue.entries.flatMap { (queueId, versions) ->
+                versions.groupBy { it.date }
+                    .filterValues { list -> list.size >= 2 && list.any { it.statuses != list.first().statuses } }
+                    .keys
+                    .map { date -> calendarStatusKey(queueId, date) }
+            }.toSet()
             val newMarkers = computeChangeMarkers(
                 previousStatuses = storedStatuses,
                 data = data,
@@ -497,6 +519,7 @@ object CalendarSyncManager {
                 profiles = profiles,
                 nowMs = nowMs,
                 existingMarkers = storedMarkers,
+                historyCoveredDates = historyCoveredDates,
             )
             val mergedMarkers = mergeCalendarMarkers(storedMarkers, newMarkers, nowMs)
             val desired = buildDesiredCalendarEvents(
@@ -507,7 +530,20 @@ object CalendarSyncManager {
                 historyByQueue = historyByQueue,
                 markers = mergedMarkers,
             )
-            val plan = reconcile(resolver, calendar.id, desired)
+            val plan = reconcile(resolver, calendar.id, desired, context.packageName)
+            if (plan.failedWrites > 0) {
+                CalendarSyncStore.saveError(context, ERROR_FAILED)
+                return CalendarSyncResult(
+                    ok = false,
+                    inserted = plan.inserted,
+                    updated = plan.updated,
+                    deleted = plan.deleted,
+                    totalEvents = desired.size,
+                    calendarName = calendar.name,
+                    errorCode = ERROR_FAILED,
+                    detail = "failed_writes=${plan.failedWrites}",
+                )
+            }
             val queueIds = resolveProfileQueues(profiles, data, strings).map { it.queueId }
             val statuses = currentStatusesMap(data, queueIds)
             val syncedAtMs = System.currentTimeMillis()
@@ -560,7 +596,7 @@ object CalendarSyncManager {
             val historyByQueue = try {
                 queueIds.associateWith { qid ->
                     store.availableDates(qid, limit = 30).flatMap { d -> store.versions(qid, d) }
-                        .sortedWith(compareBy<ScheduleVersion> { it.capturedAtMs }.thenBy { it.id })
+                        .sortedBy { it.id }
                 }.filterValues { it.isNotEmpty() }
             } finally {
                 try {
@@ -591,9 +627,15 @@ object CalendarSyncManager {
         val dtend: Long,
         val availability: Int,
         val customAppUri: String,
+        val customAppPackage: String?,
     )
 
-    private data class ReconcilePlan(val inserted: Int, val updated: Int, val deleted: Int)
+    private data class ReconcilePlan(
+        val inserted: Int,
+        val updated: Int,
+        val deleted: Int,
+        val failedWrites: Int,
+    )
 
     private fun hasCalendarPermissions(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
@@ -608,7 +650,8 @@ object CalendarSyncManager {
             CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
         )
         val selection = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ? AND " +
-            "${CalendarContract.Calendars.VISIBLE} = 1"
+            "${CalendarContract.Calendars.VISIBLE} = 1 AND " +
+            "${CalendarContract.Calendars.DELETED} = 0"
         val selectionArgs = arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString())
         val sortOrder = "${CalendarContract.Calendars.IS_PRIMARY} DESC, " +
             "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} DESC, " +
@@ -632,9 +675,19 @@ object CalendarSyncManager {
         return null
     }
 
-    private fun eventValues(calendarId: Long, event: CalendarEvent): ContentValues {
-        val startMs = event.startLocalDateTime.atZone(KYIV_CALENDAR_ZONE).toInstant().toEpochMilli()
-        val endMs = event.endLocalDateTime.atZone(KYIV_CALENDAR_ZONE).toInstant().toEpochMilli()
+    private fun ownershipFilter(packageName: String): Pair<String, Array<String>> =
+        if (BuildConfig.DEBUG) {
+            "${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?" to arrayOf(packageName)
+        } else {
+            "(${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ? OR " +
+                "${CalendarContract.Events.CUSTOM_APP_PACKAGE} IS NULL)" to arrayOf(packageName)
+        }
+
+    private fun eventValues(calendarId: Long, event: CalendarEvent, packageName: String): ContentValues {
+        val startMs = event.startInstantMs
+            ?: event.startLocalDateTime.atZone(KYIV_CALENDAR_ZONE).toInstant().toEpochMilli()
+        val endMs = event.endInstantMs
+            ?: event.endLocalDateTime.atZone(KYIV_CALENDAR_ZONE).toInstant().toEpochMilli()
         val availability = if (event.availability == AVAILABILITY_BUSY) {
             CalendarContract.Events.AVAILABILITY_BUSY
         } else {
@@ -649,6 +702,7 @@ object CalendarSyncManager {
             put(CalendarContract.Events.EVENT_TIMEZONE, CALENDAR_TIMEZONE)
             put(CalendarContract.Events.AVAILABILITY, availability)
             put(CalendarContract.Events.CUSTOM_APP_URI, EVENT_URI_PREFIX + event.key)
+            put(CalendarContract.Events.CUSTOM_APP_PACKAGE, packageName)
             put(CalendarContract.Events.HAS_ALARM, 0)
         }
     }
@@ -660,12 +714,14 @@ object CalendarSyncManager {
         val dtend = values.getAsLong(CalendarContract.Events.DTEND) ?: 0L
         val availability = values.getAsInteger(CalendarContract.Events.AVAILABILITY) ?: 0
         val uri = values.getAsString(CalendarContract.Events.CUSTOM_APP_URI).orEmpty()
+        val pkg = values.getAsString(CalendarContract.Events.CUSTOM_APP_PACKAGE)
         return row.title != title ||
             row.description != description ||
             row.dtstart != dtstart ||
             row.dtend != dtend ||
             row.availability != availability ||
-            row.customAppUri != uri
+            row.customAppUri != uri ||
+            row.customAppPackage != pkg
     }
 
     /**
@@ -674,15 +730,20 @@ object CalendarSyncManager {
      * chosen writable calendar changed. Returns the number of rows deleted.
      * Never throws: cleanup failures are skipped row by row.
      */
-    private fun deleteForeignAppEvents(resolver: ContentResolver, calendarId: Long): Int {
+    private fun deleteForeignAppEvents(
+        resolver: ContentResolver,
+        calendarId: Long,
+        packageName: String,
+    ): Int {
         val projection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.CALENDAR_ID,
             CalendarContract.Events.CUSTOM_APP_URI,
         )
+        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName)
         val selection = "${CalendarContract.Events.CUSTOM_APP_URI} LIKE ? AND " +
-            "${CalendarContract.Events.DELETED} = 0"
-        val selectionArgs = arrayOf("$EVENT_URI_PREFIX%")
+            "${CalendarContract.Events.DELETED} = 0 AND $ownershipClause"
+        val selectionArgs = arrayOf("$EVENT_URI_PREFIX%", *ownershipArgs)
         val ids = ArrayList<Long>()
         try {
             resolver.query(
@@ -728,8 +789,8 @@ object CalendarSyncManager {
         resolver: ContentResolver,
         calendarId: Long,
         desired: List<CalendarEvent>,
+        packageName: String,
     ): ReconcilePlan {
-        val foreignDeleted = deleteForeignAppEvents(resolver, calendarId)
         val projection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.TITLE,
@@ -738,15 +799,18 @@ object CalendarSyncManager {
             CalendarContract.Events.DTEND,
             CalendarContract.Events.AVAILABILITY,
             CalendarContract.Events.CUSTOM_APP_URI,
+            CalendarContract.Events.CUSTOM_APP_PACKAGE,
         )
-        val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.DELETED} = 0"
+        val (ownershipClause, ownershipArgs) = ownershipFilter(packageName)
+        val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND " +
+            "${CalendarContract.Events.DELETED} = 0 AND $ownershipClause"
         val existing = HashMap<String, ExistingEventRow>()
         val duplicateIds = ArrayList<Long>()
         resolver.query(
             CalendarContract.Events.CONTENT_URI,
             projection,
             selection,
-            arrayOf(calendarId.toString()),
+            arrayOf(calendarId.toString(), *ownershipArgs),
             null,
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
@@ -756,6 +820,7 @@ object CalendarSyncManager {
             val endIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
             val availIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.AVAILABILITY)
             val uriIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CUSTOM_APP_URI)
+            val pkgIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CUSTOM_APP_PACKAGE)
             while (cursor.moveToNext()) {
                 val uri = if (cursor.isNull(uriIdx)) null else cursor.getString(uriIdx)
                 if (uri == null || !uri.startsWith(EVENT_URI_PREFIX)) continue
@@ -773,6 +838,7 @@ object CalendarSyncManager {
                         cursor.getInt(availIdx)
                     },
                     customAppUri = uri,
+                    customAppPackage = if (cursor.isNull(pkgIdx)) null else cursor.getString(pkgIdx),
                 )
                 if (key in existing) duplicateIds += row.id else existing[key] = row
             }
@@ -781,10 +847,11 @@ object CalendarSyncManager {
         var inserted = 0
         var updated = 0
         var deleted = 0
+        var failedWrites = 0
         val desiredKeys = HashSet<String>()
         for (event in desired) {
             if (!desiredKeys.add(event.key)) continue
-            val values = eventValues(calendarId, event)
+            val values = eventValues(calendarId, event, packageName)
             val current = existing[event.key]
             if (current != null) {
                 if (needsUpdate(current, values)) {
@@ -794,30 +861,36 @@ object CalendarSyncManager {
                         null,
                         null,
                     )
-                    if (rows > 0) updated++
+                    if (rows > 0) updated++ else failedWrites++
                 }
             } else {
                 val uri = resolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                if (uri != null) inserted++
+                if (uri != null) inserted++ else failedWrites++
             }
         }
 
-        val deleteIds = ArrayList<Long>(duplicateIds)
-        for ((key, row) in existing) {
-            if (key !in desiredKeys) deleteIds += row.id
-        }
-        for (id in deleteIds.distinct()) {
-            val rows = resolver.delete(
-                ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
-                null,
-                null,
-            )
-            if (rows > 0) deleted++
+        val foreignDeleted = if (failedWrites == 0) {
+            val deleteIds = ArrayList<Long>(duplicateIds)
+            for ((key, row) in existing) {
+                if (key !in desiredKeys) deleteIds += row.id
+            }
+            for (id in deleteIds.distinct()) {
+                val rows = resolver.delete(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                    null,
+                    null,
+                )
+                if (rows > 0) deleted++
+            }
+            deleteForeignAppEvents(resolver, calendarId, packageName)
+        } else {
+            0
         }
         return ReconcilePlan(
             inserted = inserted,
             updated = updated,
             deleted = deleted + foreignDeleted,
+            failedWrites = failedWrites,
         )
     }
 }

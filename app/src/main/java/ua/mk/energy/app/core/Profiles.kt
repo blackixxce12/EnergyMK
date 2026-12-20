@@ -66,24 +66,62 @@ data class AddressProfile(
     val createdAt: Long = 0L,
 ) {
     fun sanitized(): AddressProfile = copy(
-        id = id.ifBlank { DEFAULT_ID },
-        name = name.trim().take(MAX_NAME_LENGTH),
-        addressLabel = addressLabel.trim().take(MAX_ADDRESS_LENGTH),
-        queueName = queueName.ifBlank { "6.2" },
+        id = id.trim()
+            .replace(DISALLOWED_ID_CHARS, "")
+            .take(MAX_ID_LENGTH)
+            .ifBlank { DEFAULT_ID },
+        name = truncateUtf16Safe(stripAsciiControlChars(name).trim(), MAX_NAME_LENGTH),
+        addressLabel = truncateUtf16Safe(stripAsciiControlChars(addressLabel).trim(), MAX_ADDRESS_LENGTH),
+        queueName = truncateUtf16Safe(stripAsciiControlChars(queueName).trim(), MAX_QUEUE_NAME_LENGTH)
+            .ifBlank { "6.2" },
         queueId = queueId.coerceAtLeast(0L),
         colorIndex = colorIndex.coerceIn(0, ProfilePalette.SIZE - 1),
         notifications = notifications.sanitized(),
+        createdAt = createdAt.coerceIn(0L, MAX_REASONABLE_EPOCH_MS),
     )
 
     companion object {
         const val DEFAULT_ID = "default"
+        const val MAX_ID_LENGTH = 64
         const val MAX_NAME_LENGTH = 40
         const val MAX_ADDRESS_LENGTH = 160
+        const val MAX_QUEUE_NAME_LENGTH = 32
         const val MAX_PROFILES = 12
+
+        private val DISALLOWED_ID_CHARS = Regex("[^A-Za-z0-9._-]")
 
         fun default(queueName: String = "6.2", queueId: Long = 0L): AddressProfile =
             AddressProfile(queueName = queueName, queueId = queueId)
     }
+}
+
+/** Upper bound for persisted client timestamps (2100-01-01T00:00:00Z). */
+internal const val MAX_REASONABLE_EPOCH_MS = 4_102_444_800_000L
+
+/** Removes ASCII control characters (`0x00..0x1F` and `0x7F`). */
+internal fun stripAsciiControlChars(value: String): String =
+    if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+        buildString(value.length) {
+            for (ch in value) {
+                if (ch.code >= 0x20 && ch.code != 0x7F) append(ch)
+            }
+        }
+    } else {
+        value
+    }
+
+/** Truncates [value] to at most [maxChars] UTF-16 code units without splitting a surrogate pair. */
+internal fun truncateUtf16Safe(value: String, maxChars: Int): String {
+    if (maxChars <= 0) return ""
+    if (value.length <= maxChars) return value
+    val end = if (Character.isHighSurrogate(value[maxChars - 1]) &&
+        Character.isLowSurrogate(value[maxChars])
+    ) {
+        maxChars - 1
+    } else {
+        maxChars
+    }
+    return value.substring(0, end)
 }
 
 /** Fixed profile palette shared by Compose UI, widgets and calendar accents. */

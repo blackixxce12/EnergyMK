@@ -14,7 +14,14 @@
     <string name="exp_calendar_error_no_calendar">На устройстве не найден календарь, доступный для записи.</string>
     <string name="exp_calendar_error_failed">Не удалось синхронизировать события с календарём. Попробуйте ещё раз.</string>
     <!-- %1$d events count, %2$s calendar name, %3$s date and time (dd.MM, HH:mm) -->
-    <string name="exp_calendar_synced">Синхронизировано: %1$d событий · «%2$s» · %3$s</string>
+    <plurals name="exp_calendar_synced">
+        <item quantity="one">Синхронизировано: %1$d событие · «%2$s» · %3$s</item>
+        <item quantity="few">Синхронизировано: %1$d события · «%2$s» · %3$s</item>
+        <item quantity="many">Синхронизировано: %1$d событий · «%2$s» · %3$s</item>
+        <item quantity="other">Синхронизировано: %1$d событий · «%2$s» · %3$s</item>
+    </plurals>
+    <string name="exp_no_file_picker">Не удалось открыть выбор файла на этом устройстве</string>
+    <string name="exp_open_settings">Настройки</string>
     <string name="exp_calendar_not_synced">Ещё не синхронизировано</string>
     <string name="exp_calendar_hint">Файл .ics — это снимок графика: у каждого события есть стабильный UID и метка SEQUENCE, поэтому приложения, которые их учитывают, могут обновлять существующие события при повторном импорте. Перенесённые или удалённые интервалы без дубликатов гарантированно обновляет только синхронизация «Синхронизировать с календарём» в приложении, которая сверяет события в календаре устройства.</string>
 

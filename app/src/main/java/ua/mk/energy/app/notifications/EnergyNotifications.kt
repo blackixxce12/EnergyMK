@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
@@ -522,7 +523,7 @@ object EnergyNotifications {
                 val category = statusCategory(code)
 
                 val stateKey = lastSeenKey(profile.id)
-                val currentKey = "$todayIso|${queue.id}|$slotIndex|${category.name}"
+                val currentKey = "$todayIso|${queue.id}|$slotIndex|${category.name}|${now.epochMs}"
                 val storedKey = state.getString(stateKey, "").orEmpty()
                 if (storedKey.isBlank()) {
                     // First observation for this profile (fresh install, new profile
@@ -531,10 +532,49 @@ object EnergyNotifications {
                     state.edit(commit = true) { putString(stateKey, currentKey) }
                     continue
                 }
-                if (storedKey == currentKey) continue
+                val stored = parseLastSeen(storedKey)
+                if (stored != null) {
+                    // Genuine backward clock jump: re-seed silently without firing a transition.
+                    if (stored.epochMs != null && now.epochMs < stored.epochMs) {
+                        state.edit(commit = true) { putString(stateKey, currentKey) }
+                        continue
+                    }
+                    // Already observed this exact date/queue/slot/category.
+                    if (stored.date == todayIso &&
+                        stored.queueId == queue.id &&
+                        stored.slotIndex == slotIndex &&
+                        stored.category == category
+                    ) {
+                        continue
+                    }
+                    // Legacy 4-part key pointing backward in wall-clock time: re-seed silently.
+                    if (stored.epochMs == null &&
+                        (stored.date > todayIso || (stored.date == todayIso && slotIndex < stored.slotIndex))
+                    ) {
+                        state.edit(commit = true) { putString(stateKey, currentKey) }
+                        continue
+                    }
+                }
 
-                val previousCategory = storedPreviousCategory(storedKey, todayIso, queue.id, slotIndex)
-                    ?: previousSlotCategory(data, queue, todayIso, slotIndex)
+                val previousCategory = when {
+                    stored != null &&
+                        stored.date == todayIso &&
+                        slotIndex < stored.slotIndex &&
+                        stored.epochMs != null &&
+                        now.epochMs >= stored.epochMs -> {
+                        if (stored.queueId == queue.id) {
+                            stored.category
+                        } else {
+                            state.edit(commit = true) { putString(stateKey, currentKey) }
+                            continue
+                        }
+                    }
+                    stored != null &&
+                        stored.queueId == queue.id &&
+                        (stored.date < todayIso || (stored.date == todayIso && stored.slotIndex <= slotIndex)) ->
+                        stored.category
+                    else -> previousSlotCategory(data, queue, todayIso, slotIndex)
+                }
                 if (previousCategory == category) {
                     state.edit(commit = true) { putString(stateKey, currentKey) }
                     continue
@@ -642,27 +682,33 @@ object EnergyNotifications {
         }
     }
 
+    private data class LastSeenState(
+        val date: String,
+        val queueId: Long,
+        val slotIndex: Int,
+        val category: StatusCategory,
+        val epochMs: Long?,
+    )
+
     /**
-     * Category recorded for the last evaluated slot of [profile], if it belongs
-     * to the same queue and is chronologically earlier than the current slot
-     * (or the same slot, so a mid-slot schedule revision is still detected).
+     * Parses `date|queueId|slotIndex|CATEGORY[|epochMs]` while remaining
+     * compatible with legacy 4-part keys written before `epochMs` was stored.
      */
-    private fun storedPreviousCategory(
-        stored: String,
-        todayIso: String,
-        queueId: Long,
-        slotIndex: Int,
-    ): StatusCategory? {
+    private fun parseLastSeen(stored: String): LastSeenState? {
         if (stored.isBlank()) return null
         val parts = stored.split('|')
-        if (parts.size != 4) return null
-        if (parts[1].toLongOrNull() != queueId) return null
-        val storedSlot = parts[2].toIntOrNull() ?: return null
-        val storedDate = parts[0]
-        val earlierOrSame = storedDate < todayIso ||
-            (storedDate == todayIso && storedSlot <= slotIndex)
-        if (!earlierOrSame) return null
-        return StatusCategory.entries.firstOrNull { it.name == parts[3] }
+        if (parts.size != 4 && parts.size != 5) return null
+        val queueId = parts[1].toLongOrNull() ?: return null
+        val slotIndex = parts[2].toIntOrNull() ?: return null
+        val category = StatusCategory.entries.firstOrNull { it.name == parts[3] } ?: return null
+        val epochMs = if (parts.size == 5) parts[4].toLongOrNull() ?: return null else null
+        return LastSeenState(
+            date = parts[0],
+            queueId = queueId,
+            slotIndex = slotIndex,
+            category = category,
+            epochMs = epochMs,
+        )
     }
 
     /** Category of the slot immediately before [slotIndex], crossing midnight if needed. */
@@ -707,9 +753,20 @@ object EnergyNotifications {
             StatusCategory.PROBABLY -> s.heroNextProbably
             StatusCategory.OFF -> s.heroNextOff
         }
-        val remainingSeconds =
-            (nextIndex - slotIndex) * (Statuses.SLOT_MINUTES * 60L) - now.secondsIntoSlot
-        val millis = remainingSeconds.coerceAtLeast(0L) * 1000L
+        val millis = try {
+            val date = LocalDate.parse(now.date)
+            var nextZdt = date
+                .atTime(nextIndex / 2, (nextIndex % 2) * 30)
+                .atZone(KyivTime.zone)
+            if (nextZdt.toInstant().toEpochMilli() < now.epochMs) {
+                nextZdt = nextZdt.withLaterOffsetAtOverlap()
+            }
+            (nextZdt.toInstant().toEpochMilli() - now.epochMs).coerceAtLeast(0L)
+        } catch (_: Throwable) {
+            val remainingSeconds =
+                (nextIndex - slotIndex) * (Statuses.SLOT_MINUTES * 60L) - now.secondsIntoSlot
+            remainingSeconds.coerceAtLeast(0L) * 1000L
+        }
         return s.notifStatusBodyNext(nextTime, nextLabel, KyivTime.formatCountdownMillis(millis, s))
     }
 
@@ -784,6 +841,21 @@ object EnergyNotifications {
         now: KyivTime.Now,
         state: SharedPreferences,
     ) {
+        val staleWarnedKeys = try {
+            val cutoff = LocalDate.parse(now.date).minusDays(2)
+            state.all.keys.filter { key ->
+                if (!key.startsWith(KEY_WARNED_PREFIX)) return@filter false
+                val parts = key.split('|')
+                if (parts.size < 6) return@filter false
+                val date = runCatching { LocalDate.parse(parts[parts.size - 3]) }.getOrNull()
+                    ?: return@filter false
+                date.isBefore(cutoff)
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        var pruned = false
+
         val runs = collectOutageRuns(prefs, data)
         for (run in runs) {
             try {
@@ -803,12 +875,12 @@ object EnergyNotifications {
                 if (alreadyWarned) continue
 
                 val startLabel = slotStartLabel(data, run.startSlot)
-                val endLabel = if (run.endSlot >= Statuses.SLOT_COUNT) {
-                    "24:00"
+                val endLabel = slotStartLabel(data, run.endSlot)
+                val windowRange = if (run.endDate != run.date) {
+                    "${KyivTime.shortDate(run.date)} $startLabel–${KyivTime.shortDate(run.endDate)} $endLabel"
                 } else {
-                    slotStartLabel(data, run.endSlot)
+                    "$startLabel–$endLabel"
                 }
-                val windowRange = "$startLabel–$endLabel"
                 val nextOnLabel = nextConfirmedOnLabel(data, run.queue.id, run.endDate, run.endSlot)
                 val minutesLeft = ceil((run.startMs - now.epochMs) / 60_000.0)
                     .toInt()
@@ -835,11 +907,26 @@ object EnergyNotifications {
                 )
                 // Marked regardless of quiet/system suppression: the warning window
                 // is announced at most once per profile, queue, run and lead time.
-                state.edit(commit = true) { putBoolean(key, true) }
+                state.edit(commit = true) {
+                    if (!pruned) {
+                        for (stale in staleWarnedKeys) remove(stale)
+                        pruned = true
+                    }
+                    putBoolean(key, true)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
                 // Continue with the remaining runs.
+            }
+        }
+        if (!pruned && staleWarnedKeys.isNotEmpty()) {
+            try {
+                state.edit(commit = true) {
+                    for (stale in staleWarnedKeys) remove(stale)
+                }
+            } catch (_: Throwable) {
+                // Pruning is best effort.
             }
         }
     }
@@ -908,14 +995,11 @@ object EnergyNotifications {
     // Time & text helpers
     // -----------------------------------------------------------------------
 
-    /** Label for the start boundary of [index] (0..48); 48 maps to the end of day. */
+    /** Label for the start boundary of [index] (0..48); 48 renders as "24:00". */
     private fun slotStartLabel(data: AppData, index: Int): String {
         val i = index.coerceIn(0, Statuses.SLOT_COUNT)
-        if (i < Statuses.SLOT_COUNT) {
-            data.timeSeries.getOrNull(i)?.start?.takeIf { it.isNotBlank() }?.let { return it }
-        } else {
-            data.timeSeries.lastOrNull()?.end?.takeIf { it.isNotBlank() }?.let { return it }
-        }
+        if (i >= Statuses.SLOT_COUNT) return "24:00"
+        data.timeSeries.getOrNull(i)?.start?.takeIf { it.isNotBlank() }?.let { return it }
         return formatSlotMinutes(i * Statuses.SLOT_MINUTES)
     }
 
@@ -951,7 +1035,7 @@ object EnergyNotifications {
             val index = (0 until Statuses.SLOT_COUNT).firstOrNull { slot ->
                 statusCategory(statuses.getOrNull(slot) ?: Statuses.ON) == StatusCategory.ON
             }
-            if (index != null) return slotStartLabel(data, index)
+            if (index != null) return "${KyivTime.shortDate(day.date)} ${slotStartLabel(data, index)}"
         }
         return slotStartLabel(data, endSlot)
     }
@@ -1018,6 +1102,7 @@ object EnergyNotifications {
                 tag.hashCode(),
                 Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    data = "energymk://notification/$tag".toUri()
                     putExtra(EXTRA_PROFILE_ID, profile.id)
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -1138,20 +1223,26 @@ object EnergyNotifications {
 
 /**
  * Resolves the GPV sub-queue of an address profile: stored queue id first, then
- * queue name, then the default "6.2", then the first available sub-queue.
- * Mirrors the widget resolver so notifications, widgets and the tile always
- * agree on which queue a profile means. Returns null only when the snapshot has
- * no sub-queues at all.
+ * trimmed queue name. Returns null when a profile specifies a non-empty queue
+ * name or positive queue id that matches no sub-queue (never silently falls
+ * back to another queue). The default "6.2" / first sub-queue fallback applies
+ * only to uninitialized legacy profiles (`queueId <= 0L && queueName.isBlank()`).
  */
 internal fun resolveProfileQueue(profile: AddressProfile, data: AppData): QueueInfo? {
     val subQueues = data.subQueues()
     if (subQueues.isEmpty()) return null
+    val name = profile.queueName.trim()
     if (profile.queueId > 0L) {
         subQueues.firstOrNull { it.id == profile.queueId }?.let { return it }
     }
-    subQueues.firstOrNull { it.name == profile.queueName }?.let { return it }
-    subQueues.firstOrNull { it.name == UserPrefs.DEFAULT_QUEUE }?.let { return it }
-    return subQueues.firstOrNull()
+    if (name.isNotEmpty()) {
+        subQueues.firstOrNull { it.name == name }?.let { return it }
+    }
+    if (profile.queueId <= 0L && name.isEmpty()) {
+        subQueues.firstOrNull { it.name == UserPrefs.DEFAULT_QUEUE }?.let { return it }
+        return subQueues.firstOrNull()
+    }
+    return null
 }
 
 /** User-facing profile name with the localized fallback for unnamed profiles. */

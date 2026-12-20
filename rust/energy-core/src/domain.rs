@@ -6,12 +6,14 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
 
+use crate::cache::{truncate_chars, MAX_JSON_ERROR_CHARS};
 use crate::model::{
     merge_status, AppData, DayData, DayQueue, QueueInfo, RawQueue, RawSchedule, RawTimeSeries,
     Status, TimeSlot, SCHEMA_VERSION, SLOT_COUNT, SLOT_MINUTES, SOURCE_URL, TIMEZONE_NAME,
 };
 
 pub const KYIV: Tz = chrono_tz::Europe::Kyiv;
+const MAX_STATUS_LABEL_CHARS: usize = 32;
 
 #[derive(Debug, Clone)]
 pub struct DomainError(pub String);
@@ -41,10 +43,14 @@ fn hhmm_from_parts(hour: i64, minute: i64) -> String {
 }
 
 fn default_slot(index: usize) -> TimeSlot {
+    slot_with_id(index, index as i64 + 1)
+}
+
+fn slot_with_id(index: usize, id: i64) -> TimeSlot {
     let start_min = index as i64 * SLOT_MINUTES;
     let end_min = start_min + SLOT_MINUTES;
     TimeSlot {
-        id: index as i64 + 1,
+        id,
         start: hhmm_from_parts(start_min / 60, start_min % 60),
         end: hhmm_from_parts(end_min / 60, end_min % 60),
     }
@@ -69,6 +75,10 @@ fn trim_time(raw: &str) -> Option<String> {
         if !is_two_digits(sec) {
             return None;
         }
+        let ss: u32 = sec.parse().ok()?;
+        if ss >= 60 {
+            return None;
+        }
     }
     let hh: u32 = h.parse().ok()?;
     let mm: u32 = m.parse().ok()?;
@@ -80,7 +90,12 @@ fn trim_time(raw: &str) -> Option<String> {
 
 fn slot_index_from_hhmm(hhmm: &str) -> Option<usize> {
     let (h, m) = hhmm.split_once(':')?;
-    let total = h.parse::<usize>().ok()? * 60 + m.parse::<usize>().ok()?;
+    let mm = m.parse::<usize>().ok()?;
+    if mm != 0 && mm != 30 {
+        return None;
+    }
+    let hh = h.parse::<usize>().ok()?;
+    let total = hh * 60 + mm;
     let idx = total / (SLOT_MINUTES as usize);
     (idx < SLOT_COUNT).then_some(idx)
 }
@@ -105,7 +120,9 @@ pub fn normalize_time_series(
             _ => None,
         };
         match parsed {
-            Some((start, end, idx)) if slots[idx].is_none() => {
+            Some((start, end, idx))
+                if slots[idx].is_none() && !index_map.contains_key(&item.id) =>
+            {
                 slots[idx] = Some(TimeSlot {
                     id: item.id,
                     start,
@@ -117,16 +134,41 @@ pub fn normalize_time_series(
         }
     }
 
+    // An empty or completely invalid reference falls back to the canonical
+    // half-hour grid (IDs 1..48). A partial reference with non-standard IDs
+    // keeps its own mapping; missing cells must never alias an API ID.
+    let standard_grid = raw.is_empty()
+        || index_map.is_empty()
+        || index_map
+            .iter()
+            .all(|(id, idx)| *id == *idx as i64 + 1);
+
     let mut out = Vec::with_capacity(SLOT_COUNT);
     let mut missing_cells = 0usize;
+    let mut next_synthetic_id: i64 = -1;
     for (idx, slot) in slots.into_iter().enumerate() {
         match slot {
             Some(s) => out.push(s),
             None => {
                 missing_cells += 1;
-                let fallback = default_slot(idx);
-                index_map.entry(fallback.id).or_insert(idx);
-                out.push(fallback);
+                if standard_grid {
+                    let fallback = default_slot(idx);
+                    index_map.entry(fallback.id).or_insert(idx);
+                    out.push(fallback);
+                } else {
+                    // Non-standard partial grid: give synthetic placeholder
+                    // slots unique negative IDs that cannot collide with any
+                    // real API ID. They are intentionally not added to the
+                    // schedule-ID map, so unknown schedule references stay
+                    // rejected rather than mapped to a guessed slot.
+                    while index_map.contains_key(&next_synthetic_id)
+                        || out.iter().any(|slot| slot.id == next_synthetic_id)
+                    {
+                        next_synthetic_id -= 1;
+                    }
+                    out.push(slot_with_id(idx, next_synthetic_id));
+                    next_synthetic_id -= 1;
+                }
             }
         }
     }
@@ -203,7 +245,7 @@ fn parse_schedules(json: &str) -> Result<Vec<RawSchedule>, DomainError> {
                 Ok(wrapped) => Ok(wrapped.schedules),
                 Err(_) => Err(DomainError(format!(
                     "Некорректный ответ расписания: {}",
-                    list_err
+                    truncate_chars(&list_err.to_string(), MAX_JSON_ERROR_CHARS)
                 ))),
             }
         }
@@ -212,8 +254,13 @@ fn parse_schedules(json: &str) -> Result<Vec<RawSchedule>, DomainError> {
 
 fn parse_vec<T: for<'de> Deserialize<'de>>(json: &str, what: &str) -> Result<Vec<T>, DomainError> {
     let trimmed = json.trim_start_matches('\u{feff}').trim_start();
-    serde_json::from_str::<Vec<T>>(trimmed)
-        .map_err(|e| DomainError(format!("Некорректный ответ «{}»: {}", what, e)))
+    serde_json::from_str::<Vec<T>>(trimmed).map_err(|e| {
+        DomainError(format!(
+            "Некорректный ответ «{}»: {}",
+            what,
+            truncate_chars(&e.to_string(), MAX_JSON_ERROR_CHARS)
+        ))
+    })
 }
 
 #[derive(Default)]
@@ -297,27 +344,10 @@ pub fn build_app_data(
         }
 
         // Collect changes first so a schedule whose entries are all invalid does
-        // not leave behind a fake "published" all-ON day.
+        // not leave behind a fake "published" all-ON day or advance revision_at.
         let mut changes: Vec<(usize, i64, Status)> = Vec::with_capacity(schedule.series.len());
+        let mut schedule_revision: Option<DateTime<Utc>> = None;
         for entry in &schedule.series {
-            let stamp = entry
-                .updated_at
-                .as_deref()
-                .and_then(parse_utc)
-                .or_else(|| entry.created_at.as_deref().and_then(parse_utc));
-            if let Some(stamp) = stamp {
-                let replace = match &revision {
-                    Some((cur, _)) => stamp > *cur,
-                    None => true,
-                };
-                if replace {
-                    revision = Some((
-                        stamp,
-                        stamp.to_rfc3339_opts(SecondsFormat::Millis, true),
-                    ));
-                }
-            }
-
             let idx = match ts_index.get(&entry.time_series_id) {
                 Some(idx) => *idx,
                 None => {
@@ -325,6 +355,17 @@ pub fn build_app_data(
                     continue;
                 }
             };
+
+            let stamp = entry
+                .updated_at
+                .as_deref()
+                .and_then(parse_utc)
+                .or_else(|| entry.created_at.as_deref().and_then(parse_utc));
+            if let Some(stamp) = stamp {
+                if schedule_revision.is_none_or(|cur| stamp > cur) {
+                    schedule_revision = Some(stamp);
+                }
+            }
 
             let raw_kind = entry
                 .kind
@@ -334,8 +375,9 @@ pub fn build_app_data(
             let status = match raw_kind.and_then(Status::from_api) {
                 Some(s) => s,
                 None => {
-                    let label = raw_kind.unwrap_or("(пусто)");
-                    if unknown_kinds.insert(label.to_string()) {
+                    let label =
+                        truncate_chars(raw_kind.unwrap_or("(пусто)"), MAX_STATUS_LABEL_CHARS);
+                    if unknown_kinds.insert(label.clone()) {
                         push_warning(
                             &mut warnings,
                             format!(
@@ -359,8 +401,14 @@ pub fn build_app_data(
             continue;
         }
 
+        if let Some(stamp) = schedule_revision {
+            if revision.as_ref().is_none_or(|(cur, _)| stamp > *cur) {
+                revision = Some((stamp, stamp.to_rfc3339_opts(SecondsFormat::Millis, true)));
+            }
+        }
+
         // Slots are indices of the civil Kyiv time grid; `from` only selects the
-        // calendar day. This keeps DST days (47/49 real hours) aligned with the
+        // calendar day. This keeps DST days (23/25 real hours) aligned with the
         // 48 nominal half-hour slots shown on the website.
         let day = days.entry(schedule_local_date).or_default();
         day.schedule_ids.insert(schedule.id);

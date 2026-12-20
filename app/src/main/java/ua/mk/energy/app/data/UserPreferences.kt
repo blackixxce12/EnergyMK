@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -17,7 +18,10 @@ import kotlinx.serialization.builtins.serializer
 import ua.mk.energy.app.core.AddressProfile
 import ua.mk.energy.app.core.AppJson
 import ua.mk.energy.app.core.BackgroundModes
+import ua.mk.energy.app.core.MAX_REASONABLE_EPOCH_MS
 import ua.mk.energy.app.core.RecentAddress
+import ua.mk.energy.app.core.stripAsciiControlChars
+import ua.mk.energy.app.core.truncateUtf16Safe
 import ua.mk.energy.app.i18n.AppLanguage
 
 private val Context.energyDataStore by preferencesDataStore(
@@ -80,28 +84,23 @@ class UserPreferences(private val context: Context) {
             if (error is IOException) emit(emptyPreferences()) else throw error
         }
         .map { prefs ->
-            val selectedQueue = prefs[Keys.selectedQueue]?.takeIf { it.isNotBlank() } ?: UserPrefs.DEFAULT_QUEUE
-            val selectedQueueId = prefs[Keys.selectedQueueId] ?: 0L
+            val selectedQueue = normalizeQueueName(prefs[Keys.selectedQueue]) ?: UserPrefs.DEFAULT_QUEUE
+            val selectedQueueId = (prefs[Keys.selectedQueueId] ?: 0L).coerceAtLeast(0L)
             val storedProfiles = prefs[Keys.profiles]?.let(::decodeProfiles)
             // Migration from 1.0.0: no stored profiles yet -> synthesize one that
             // mirrors the selected queue. It gets persisted on the first write.
             val profiles = storedProfiles?.takeIf { it.isNotEmpty() }
-                ?: listOf(AddressProfile.default(selectedQueue, selectedQueueId))
+                ?: listOf(AddressProfile.default(selectedQueue, selectedQueueId).sanitized())
             val activeId = prefs[Keys.activeProfileId]
                 ?.takeIf { id -> profiles.any { it.id == id } }
                 ?: profiles.first().id
             UserPrefs(
                 selectedQueue = selectedQueue,
                 selectedQueueId = selectedQueueId,
-                compareQueues = prefs[Keys.compareQueues]
-                    ?.let(::decodeStringList)
-                    ?.takeIf { it.size >= 2 }
-                    ?: UserPrefs.DEFAULT_COMPARE,
-                themeMode = prefs[Keys.themeMode] ?: "system",
+                compareQueues = normalizeCompareQueues(prefs[Keys.compareQueues]?.let(::decodeStringList)),
+                themeMode = normalizeThemeMode(prefs[Keys.themeMode]),
                 dynamicColor = prefs[Keys.dynamicColor] ?: true,
-                recentAddresses = prefs[Keys.recentAddresses]
-                    ?.let(::decodeRecents)
-                    ?: emptyList(),
+                recentAddresses = sanitizeRecents(prefs[Keys.recentAddresses]?.let(::decodeRecents)),
                 language = AppLanguage.normalize(prefs[Keys.language]),
                 notificationsEnabled = prefs[Keys.notificationsEnabled] ?: true,
                 notificationPromptShown = prefs[Keys.notificationPromptShown] ?: false,
@@ -112,11 +111,27 @@ class UserPreferences(private val context: Context) {
         }
 
     suspend fun setSelectedQueue(name: String, id: Long) {
-        // Both keys are written in one transaction so the flow never emits a
-        // half-updated (old id, new name) pair.
-        context.energyDataStore.edit {
-            it[Keys.selectedQueue] = name
-            it[Keys.selectedQueueId] = id
+        val cleanName = normalizeQueueName(name) ?: UserPrefs.DEFAULT_QUEUE
+        val cleanId = id.coerceAtLeast(0L)
+        // Update both the legacy queue keys and the active profile atomically so
+        // the flow never emits a half-updated or desynced pair.
+        context.energyDataStore.edit { prefs ->
+            val existing = prefs[Keys.profiles]?.let(::decodeProfiles)?.takeIf { it.isNotEmpty() }
+                ?: listOf(AddressProfile.default(cleanName, cleanId).sanitized())
+            val activeId = prefs[Keys.activeProfileId]
+                ?.takeIf { candidate -> existing.any { it.id == candidate } }
+                ?: existing.first().id
+            val updated = existing.map { profile ->
+                if (profile.id == activeId) {
+                    profile.copy(queueName = cleanName, queueId = cleanId).sanitized()
+                } else {
+                    profile
+                }
+            }
+            prefs[Keys.profiles] = AppJson.encodeToString(ListSerializer(AddressProfile.serializer()), updated)
+            prefs[Keys.activeProfileId] = activeId
+            prefs[Keys.selectedQueue] = cleanName
+            prefs[Keys.selectedQueueId] = cleanId
         }
     }
 
@@ -133,13 +148,24 @@ class UserPreferences(private val context: Context) {
     ) {
         val cleaned = profiles.map { it.sanitized() }.distinctBy { it.id }.take(AddressProfile.MAX_PROFILES)
         if (cleaned.isEmpty()) return
-        val active = cleaned.firstOrNull { it.id == activeProfileId } ?: cleaned.first()
+        val matched = cleaned.firstOrNull { it.id == activeProfileId }
+        val active = matched ?: cleaned.first()
+        val queueToWrite = if (matched == null) {
+            active.queueName
+        } else {
+            normalizeQueueName(selectedQueue) ?: active.queueName
+        }
+        val queueIdToWrite = if (matched == null) {
+            active.queueId
+        } else {
+            selectedQueueId.coerceAtLeast(0L)
+        }
         val serialized = AppJson.encodeToString(ListSerializer(AddressProfile.serializer()), cleaned)
         context.energyDataStore.edit {
             it[Keys.profiles] = serialized
             it[Keys.activeProfileId] = active.id
-            it[Keys.selectedQueue] = selectedQueue
-            it[Keys.selectedQueueId] = selectedQueueId
+            it[Keys.selectedQueue] = queueToWrite
+            it[Keys.selectedQueueId] = queueIdToWrite
         }
     }
 
@@ -148,12 +174,13 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setCompareQueues(names: List<String>) {
-        val serialized = AppJson.encodeToString(ListSerializer(String.serializer()), names)
+        val normalized = normalizeCompareQueues(names)
+        val serialized = AppJson.encodeToString(ListSerializer(String.serializer()), normalized)
         context.energyDataStore.edit { it[Keys.compareQueues] = serialized }
     }
 
     suspend fun setThemeMode(mode: String) {
-        context.energyDataStore.edit { it[Keys.themeMode] = mode }
+        context.energyDataStore.edit { it[Keys.themeMode] = normalizeThemeMode(mode) }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
@@ -173,16 +200,13 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun addRecentAddress(recent: RecentAddress) {
+        val clean = sanitizeRecent(recent) ?: return
         // Read and write inside one edit to avoid losing concurrent updates.
         context.energyDataStore.edit { prefs ->
-            val current = prefs[Keys.recentAddresses]?.let(::decodeRecents) ?: emptyList()
+            val current = sanitizeRecents(prefs[Keys.recentAddresses]?.let(::decodeRecents))
             // Deduplicate by the full address + queue pair so a house mapped to
             // two queues keeps both entries, and keep up to 8 recent items.
-            val updated = (
-                listOf(recent) + current.filterNot {
-                    it.label == recent.label && it.queueName == recent.queueName && it.queueId == recent.queueId
-                }
-            ).take(8)
+            val updated = sanitizeRecents(listOf(clean) + current)
             prefs[Keys.recentAddresses] =
                 AppJson.encodeToString(ListSerializer(RecentAddress.serializer()), updated)
         }
@@ -213,7 +237,7 @@ class UserPreferences(private val context: Context) {
         val serializedProfiles = AppJson.encodeToString(ListSerializer(AddressProfile.serializer()), cleaned)
         val serializedCompare = AppJson.encodeToString(
             ListSerializer(String.serializer()),
-            compareQueues.distinct().take(4).ifEmpty { UserPrefs.DEFAULT_COMPARE },
+            normalizeCompareQueues(compareQueues),
         )
         context.energyDataStore.edit { prefs ->
             prefs[Keys.profiles] = serializedProfiles
@@ -221,14 +245,17 @@ class UserPreferences(private val context: Context) {
             prefs[Keys.selectedQueue] = active.queueName
             prefs[Keys.selectedQueueId] = active.queueId
             prefs[Keys.compareQueues] = serializedCompare
-            prefs[Keys.themeMode] = if (themeMode in setOf("system", "light", "dark")) themeMode else "system"
+            prefs[Keys.themeMode] = normalizeThemeMode(themeMode)
             prefs[Keys.dynamicColor] = dynamicColor
             prefs[Keys.language] = AppLanguage.normalize(language)
             prefs[Keys.notificationsEnabled] = notificationsEnabled
             prefs[Keys.backgroundMode] = BackgroundModes.normalize(backgroundMode)
             if (recentAddresses != null) {
                 prefs[Keys.recentAddresses] =
-                    AppJson.encodeToString(ListSerializer(RecentAddress.serializer()), recentAddresses.take(8))
+                    AppJson.encodeToString(
+                        ListSerializer(RecentAddress.serializer()),
+                        sanitizeRecents(recentAddresses),
+                    )
             }
         }
     }
@@ -240,7 +267,7 @@ class UserPreferences(private val context: Context) {
     }
 
     private fun decodeRecents(raw: String): List<RecentAddress>? = try {
-        AppJson.decodeFromString(ListSerializer(RecentAddress.serializer()), raw)
+        sanitizeRecents(AppJson.decodeFromString(ListSerializer(RecentAddress.serializer()), raw))
     } catch (_: Throwable) {
         null
     }
@@ -252,5 +279,48 @@ class UserPreferences(private val context: Context) {
             .take(AddressProfile.MAX_PROFILES)
     } catch (_: Throwable) {
         null
+    }
+
+    private companion object {
+        const val MAX_COMPARE_QUEUES = 4
+        const val MAX_RECENT_ADDRESSES = 8
+        val ALLOWED_THEMES = setOf("system", "light", "dark")
+
+        fun normalizeQueueName(raw: String?): String? =
+            truncateUtf16Safe(stripAsciiControlChars(raw.orEmpty()).trim(), AddressProfile.MAX_QUEUE_NAME_LENGTH)
+                .ifBlank { null }
+
+        fun normalizeThemeMode(mode: String?): String {
+            val normalized = mode?.trim()?.lowercase(Locale.ROOT)
+            return if (normalized != null && normalized in ALLOWED_THEMES) normalized else "system"
+        }
+
+        fun normalizeCompareQueues(queues: List<String>?): List<String> {
+            val cleaned = queues.orEmpty()
+                .mapNotNull(::normalizeQueueName)
+                .distinct()
+                .take(MAX_COMPARE_QUEUES)
+            return if (cleaned.size >= 2) cleaned else UserPrefs.DEFAULT_COMPARE
+        }
+
+        fun sanitizeRecent(recent: RecentAddress): RecentAddress? {
+            val label = truncateUtf16Safe(
+                stripAsciiControlChars(recent.label).trim(),
+                AddressProfile.MAX_ADDRESS_LENGTH,
+            )
+            val queueName = normalizeQueueName(recent.queueName) ?: return null
+            if (label.isEmpty()) return null
+            return recent.copy(
+                label = label,
+                queueName = queueName,
+                queueId = recent.queueId.coerceAtLeast(0L),
+                savedAt = recent.savedAt.coerceIn(0L, MAX_REASONABLE_EPOCH_MS),
+            )
+        }
+
+        fun sanitizeRecents(recents: List<RecentAddress>?): List<RecentAddress> = recents.orEmpty()
+            .mapNotNull(::sanitizeRecent)
+            .distinctBy { Triple(it.label, it.queueName, it.queueId) }
+            .take(MAX_RECENT_ADDRESSES)
     }
 }

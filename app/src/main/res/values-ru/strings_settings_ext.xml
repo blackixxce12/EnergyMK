@@ -111,13 +111,14 @@
     <string name="bg_mode_foreground_desc">Постоянная служба проверяет график каждые 30 секунд и показывает постоянное малозаметное уведомление. Запускается после перезагрузки телефона и работает, пока вы не смените режим.</string>
     <string name="bg_mode_foreground_pro">Максимальная точность: проверка каждые 30 секунд и быстрая реакция на изменения</string>
     <string name="bg_mode_foreground_con">Больше всего расходует батарею</string>
-    <string name="bg_mode_foreground_con2">В шторке постоянно видно уведомление службы; систему может остановить её из настроек</string>
+    <string name="bg_mode_foreground_con2">В шторке постоянно видно уведомление службы; её можно остановить из системных настроек</string>
 
     <!-- Background mode settings: runtime status -->
     <string name="bg_status_title">Состояние системы</string>
     <string name="bg_exact_status_allowed">Точные будильники: разрешено</string>
     <string name="bg_exact_status_denied">Точные будильники: не разрешено</string>
     <string name="bg_exact_status_not_needed">Точные будильники: не требуется (Android &lt; 12)</string>
+    <string name="bg_exact_status_not_needed_mode">Точные будильники: не требуется в этом режиме</string>
     <string name="bg_exact_missing_banner">Режим «Точно» выбран, но разрешения нет — сейчас используется WorkManager с возможными задержками</string>
     <string name="bg_exact_active_line">Режим «Точно» активен: будильники будут срабатывать вовремя</string>
     <string name="bg_exact_grant">Разрешить</string>
@@ -130,7 +131,6 @@
     <string name="bg_battery_hint">Android или оболочка производителя может задерживать фоновую работу. Выберите «Без ограничений», чтобы разрешить работу в фоне.</string>
     <string name="bg_battery_open">Настройки батареи</string>
     <string name="bg_link_diagnostics">Диагностика API</string>
-    <string name="bg_link_rules">Правила уведомлений</string>
 
     <!-- Background mode settings: honest limitations -->
     <string name="bg_limits_title">Ограничения</string>

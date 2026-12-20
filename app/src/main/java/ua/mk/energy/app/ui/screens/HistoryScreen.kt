@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +40,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,13 +51,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -158,7 +161,12 @@ private fun groupDiffSlots(slots: List<SlotDiff>): List<DiffGroup> {
     for (slot in slots) {
         if (!slot.changed) continue
         val last = groups.lastOrNull()
-        if (last != null && last.kind == slot.kind && last.endIndex + 1 == slot.index) {
+        if (last != null &&
+            last.kind == slot.kind &&
+            last.before == slot.before &&
+            last.after == slot.after &&
+            last.endIndex + 1 == slot.index
+        ) {
             groups[groups.lastIndex] = last.copy(
                 endIndex = slot.index,
                 end = slot.end,
@@ -300,11 +308,16 @@ fun HistoryScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             nowMs = coarseNow.epochMs,
             onSelectDate = { viewModel.selectHistoryDate(it) },
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        PullToRefreshBox(
+            isRefreshing = dataState.refreshing,
+            onRefresh = { viewModel.refresh(true) },
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             when {
                 dates.isEmpty() && historyState.loading -> {
                     item(key = "loading") { LoadingBlock(s.raw(R.string.hist_loading)) }
@@ -409,6 +422,7 @@ fun HistoryScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        }
     }
 }
 
@@ -427,6 +441,13 @@ private fun HistoryHeader(
     onSelectDate: (String) -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val dateListState = rememberLazyListState()
+    LaunchedEffect(selectedDate, dates) {
+        val selectedIndex = dates.indexOf(selectedDate)
+        if (selectedIndex >= 0) {
+            dateListState.animateScrollToItem(selectedIndex)
+        }
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp)) {
@@ -459,11 +480,17 @@ private fun HistoryHeader(
                 }
                 if (dates.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(
+                    LazyRow(
+                        state = dateListState,
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        dates.forEach { date ->
+                        items(
+                            count = dates.size,
+                            key = { index -> dates[index] },
+                        ) { index ->
+                            val date = dates[index]
                             val isSelected = date == selectedDate
                             FilterChip(
                                 selected = isSelected,
@@ -539,6 +566,7 @@ private fun EmptyHistoryCard(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -629,7 +657,12 @@ private fun InfoStateCard(icon: Int, title: String, text: String) {
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = text,
@@ -679,6 +712,7 @@ private fun HistorySummaryCard(
                     text = KyivTime.dayTitle(selectedDate, KyivTime.formatDateLabel(selectedDate), s, nowMs),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = s.raw(R.string.hist_summary_kicker),
@@ -848,6 +882,7 @@ private fun VersionCompareCard(
                     text = s.raw(R.string.hist_compare_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = s.raw(R.string.hist_compare_subtitle),
@@ -967,6 +1002,7 @@ private fun VersionCompareCard(
                         text = s.raw(R.string.hist_diff_what_changed),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Spacer(Modifier.height(6.dp))
                     val groups = remember(diff) { groupDiffSlots(diff.slots) }
@@ -1008,17 +1044,16 @@ private fun VersionSelectorRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = a11y
-            },
+            .semantics { role = Role.Button },
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clearAndSetSemantics { contentDescription = a11y },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -1111,7 +1146,7 @@ private fun ModeControl(displayMode: String, onSelect: (String) -> Unit) {
                     label = {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                         )
                     },
@@ -1147,6 +1182,7 @@ private fun VersionPickerSheet(
             Text(
                 text = s.raw(if (isBase) R.string.hist_picker_base_title else R.string.hist_picker_target_title),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1158,7 +1194,7 @@ private fun VersionPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp),
+                    .weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(
@@ -1200,10 +1236,9 @@ private fun VersionPickerRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .semantics(mergeDescendants = true) {
+            .semantics {
                 role = Role.Button
                 this.selected = selected
-                contentDescription = a11y
             },
         shape = RoundedCornerShape(12.dp),
         color = if (selected) {
@@ -1226,7 +1261,9 @@ private fun VersionPickerRow(
         ),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clearAndSetSemantics { contentDescription = a11y },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -1294,56 +1331,70 @@ private fun HistoryBlockCard(
     val s = LocalAppStrings.current
     val blockRange = block.startSlot until (block.startSlot + 12)
     val changedInBlock = blockRange.count { it in changedIndices }
-    EnergyCard(contentPadding = PaddingValues(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(block.title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = block.range,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (changedInBlock > 0) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = s.raw(R.string.hist_block_changed, changedInBlock),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        block.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = block.range,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        // Two columns at very large font sizes so labels never clip; four otherwise.
-        val fontScale = LocalDensity.current.fontScale
-        val columns = if (fontScale >= 1.7f) 2 else 4
-        val rows = (0 until 12).toList().chunked(columns)
-        rows.forEachIndexed { rowIndex, row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                row.forEach { offset ->
-                    val index = block.startSlot + offset
-                    val changed = index in changedIndices
-                    HistorySlotCell(
-                        index = index,
-                        code = statuses.getOrElse(index) { Statuses.ON },
-                        timeSeries = timeSeries,
-                        changed = changed,
-                        dimmed = dimUnchanged && !changed,
-                        modifier = Modifier.weight(1f),
-                    )
+                if (changedInBlock > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = s.raw(R.string.hist_block_changed, changedInBlock),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
-            if (rowIndex != rows.lastIndex) Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
+            // Two columns at larger font sizes or narrow widths so labels never clip; four otherwise.
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = if (fontScale >= 1.25f || maxWidth < 260.dp) 2 else 4
+                val rows = (0 until 12).toList().chunked(columns)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rows.forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            row.forEach { offset ->
+                                val index = block.startSlot + offset
+                                val changed = index in changedIndices
+                                HistorySlotCell(
+                                    index = index,
+                                    code = statuses.getOrElse(index) { Statuses.ON },
+                                    timeSeries = timeSeries,
+                                    changed = changed,
+                                    dimmed = dimUnchanged && !changed,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1371,20 +1422,22 @@ private fun HistorySlotCell(
         statusFullLabel(s, code),
         if (changed) s.raw(R.string.hist_changed_suffix) else "",
     )
-    val borderColor = if (changed) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        visual.accent.copy(alpha = 0.45f)
+    val containerColor = if (dimmed) MaterialTheme.colorScheme.surfaceContainerHigh else visual.container
+    val contentColor = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else visual.onContainer
+    val iconTint = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else visual.accent
+    val borderColor = when {
+        changed -> MaterialTheme.colorScheme.primary
+        dimmed -> MaterialTheme.colorScheme.outlineVariant
+        else -> visual.accent.copy(alpha = 0.45f)
     }
     val borderWidth = if (changed) 2.dp else 1.dp
     Surface(
         modifier = modifier
             .heightIn(min = 58.dp)
-            .alpha(if (dimmed) 0.45f else 1f)
             .clearAndSetSemantics { contentDescription = a11y },
         shape = shape,
-        color = visual.container,
-        contentColor = visual.onContainer,
+        color = containerColor,
+        contentColor = contentColor,
         border = BorderStroke(borderWidth, borderColor),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -1400,7 +1453,7 @@ private fun HistorySlotCell(
                         visual.icon,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
-                        tint = visual.accent,
+                        tint = iconTint,
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
@@ -1443,19 +1496,17 @@ private fun DiffLegendRow() {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
-                modifier = Modifier
-                    .size(width = 28.dp, height = 20.dp)
-                    .alpha(0.45f),
+                modifier = Modifier.size(width = 28.dp, height = 20.dp),
                 shape = RoundedCornerShape(6.dp),
-                color = onVisual.container,
-                border = BorderStroke(1.dp, onVisual.accent.copy(alpha = 0.45f)),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     MsIcon(
                         onVisual.icon,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
-                        tint = onVisual.accent,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1742,10 +1793,7 @@ private fun VersionTimelineCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = a11y
-            },
+            .semantics { role = Role.Button },
         shape = MaterialTheme.shapes.large,
         color = if (isTarget) {
             MaterialTheme.colorScheme.surfaceContainer
@@ -1762,7 +1810,12 @@ private fun VersionTimelineCard(
             },
         ),
     ) {
-        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+        Row(
+            modifier = Modifier
+                .padding(14.dp)
+                .clearAndSetSemantics { contentDescription = a11y },
+            verticalAlignment = Alignment.Top,
+        ) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -1924,6 +1977,7 @@ private fun HistoryFooterCard(nowMs: Long) {
                     text = s.raw(R.string.hist_footer_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(

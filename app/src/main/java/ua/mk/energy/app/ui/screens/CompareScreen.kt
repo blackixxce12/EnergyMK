@@ -3,6 +3,7 @@
 package ua.mk.energy.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -51,8 +53,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -145,7 +152,47 @@ fun CompareScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                             publishedDays.isEmpty() -> NoticeBanner(
                                 text = s.errorCompareNoPublished,
                             )
-                            else -> LoadingBlock(s.compareChooseQueues)
+                            else -> EnergyCard(contentPadding = PaddingValues(20.dp)) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MsIcon(
+                                            R.drawable.ic_ms_compare_arrows,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(26.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = s.compareChooseQueues,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    FilledTonalButton(
+                                        onClick = { showPicker = true },
+                                        shape = RoundedCornerShape(50),
+                                    ) {
+                                        MsIcon(
+                                            R.drawable.ic_ms_tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(s.actionCompare, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
@@ -260,28 +307,38 @@ private fun ComfortCard(data: AppData, result: CompareResult) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Spacer(Modifier.height(10.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh
-                            ),
-                        contentAlignment = Alignment.Center,
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = metric.rank.toString(),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                                .clearAndSetSemantics { contentDescription = s.raw(R.string.an_rank_a11y, metric.rank) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = metric.rank.toString(),
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = if (metrics.first().rank == metric.rank) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        QueueBadge(name = metric.queueName, large = false)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    QueueBadge(name = metric.queueName, large = false)
-                    Spacer(Modifier.weight(1f))
                     Text(
                         text = s.raw(R.string.cmp_comfort_score, metric.comfortScore),
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -529,12 +586,18 @@ private fun LeaderCards(result: CompareResult) {
                     s.leadersMostLight,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
             Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 FlowRow(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.padding(end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -547,7 +610,6 @@ private fun LeaderCards(result: CompareResult) {
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
                 Text(
                     text = KyivTime.formatDuration(maxOn, s),
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
@@ -652,6 +714,7 @@ private fun CompactLeaderCard(
             text = title,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
         Spacer(Modifier.height(8.dp))
         FlowRow(
@@ -703,20 +766,29 @@ private fun StructureCard(result: CompareResult) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics(mergeDescendants = true) { contentDescription = description },
+                    .clearAndSetSemantics { contentDescription = description },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    QueueBadge(stat.queueName)
-                    Spacer(Modifier.width(8.dp))
-                    val onVisual = statusVisual(Statuses.ON)
-                    MsIcon(onVisual.icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = onVisual.accent)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = KyivTime.formatDuration(stat.onMinutes, s),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.weight(1f))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        QueueBadge(stat.queueName)
+                        Spacer(Modifier.width(8.dp))
+                        val onVisual = statusVisual(Statuses.ON)
+                        MsIcon(onVisual.icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = onVisual.accent)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = KyivTime.formatDuration(stat.onMinutes, s),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     if (!allTied && stat.queueId in leaderIds) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -1102,7 +1174,11 @@ private fun DifferencesSection(result: CompareResult) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(s.diffAllMatchTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            s.diffAllMatchTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
                         Spacer(Modifier.height(2.dp))
                         val onMin = result.stats.firstOrNull()?.onMinutes ?: 0
                         val offMin = result.stats.firstOrNull()?.offMinutes ?: 0
@@ -1257,7 +1333,16 @@ private fun DifferenceCard(window: CompareWindow, result: CompareResult) {
 private fun MethodologyCard() {
     val s = LocalAppStrings.current
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "methodology_chevron",
+    )
     EnergyCard(
+        modifier = Modifier.semantics {
+            stateDescription = s.raw(
+                if (expanded) R.string.diag_state_expanded else R.string.diag_state_collapsed,
+            )
+        },
         onClick = { expanded = !expanded },
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1272,12 +1357,12 @@ private fun MethodologyCard() {
             Text(
                 text = s.methodologyTitle,
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
             MsIcon(
                 R.drawable.ic_ms_expand_more,
-                contentDescription = if (expanded) s.actionCollapse else s.actionExpand,
-                modifier = Modifier.size(22.dp).rotate(if (expanded) 180f else 0f),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp).rotate(chevronRotation),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1367,7 +1452,11 @@ private fun CompareQueuePickerSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         ) {
-            Text(s.pickerCompareTitle, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                s.pickerCompareTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 s.pickerCompareSubtitle,
@@ -1392,15 +1481,18 @@ private fun CompareQueuePickerSheet(
                     text = errorText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
+                    modifier = Modifier.padding(end = 8.dp),
                     onClick = {
                         val defaults = listOf("6.2", "3.1", "6.1").filter { it in availableNames }.toMutableList()
                         for (name in availableNames) {
@@ -1413,7 +1505,6 @@ private fun CompareQueuePickerSheet(
                 ) {
                     Text(s.actionReset)
                 }
-                Spacer(Modifier.weight(1f))
                 Button(
                     onClick = { onApply(draft) },
                     enabled = draft.size in 2..4,

@@ -17,7 +17,7 @@ val EnergyTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 52.sp,
         lineHeight = 58.sp,
-        letterSpacing = (-1.2).sp,
+        letterSpacing = (-0.25).sp,
     ),
     displayMedium = TextStyle(
         fontFamily = Sans,
@@ -111,7 +111,7 @@ val EnergyTypography = Typography(
         fontFamily = Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 16.sp,
         letterSpacing = 0.4.sp,
     ),
 )

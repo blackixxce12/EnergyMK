@@ -2,10 +2,17 @@ package ua.mk.energy.app.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,11 +50,13 @@ import ua.mk.energy.app.data.UserPrefs
 import ua.mk.energy.app.export.BackupManager
 import ua.mk.energy.app.export.BackupPayload
 import ua.mk.energy.app.export.CalendarSyncManager
+import ua.mk.energy.app.export.CalendarSyncStore
 import ua.mk.energy.app.export.CalendarSyncUiState
 import ua.mk.energy.app.export.ExportManager
 import ua.mk.energy.app.export.IcsBuildInput
 import ua.mk.energy.app.export.IcsBuilder
 import ua.mk.energy.app.export.calendarStrings
+import ua.mk.energy.app.export.resolveProfileQueues
 import ua.mk.energy.app.history.NewHistoryVersion
 import ua.mk.energy.app.history.ScheduleHistoryStore
 import ua.mk.energy.app.history.ScheduleVersion
@@ -146,7 +155,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as EnergyApplication
     private val repository = app.repository
     private val preferencesStore = app.preferences
-    private val historyStore: ScheduleHistoryStore by lazy { ScheduleHistoryStore(app) }
+    private val historyStore: ScheduleHistoryStore get() = app.historyStore
 
     val appVersion: String = BuildConfig.VERSION_NAME
 
@@ -211,13 +220,19 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Serialises persistent preference writes so concurrent edits never lose updates. */
     private val prefsWriteMutex = Mutex()
+    /** Monotonic generation incremented on every optimistic _prefs / queue selection write. */
+    private val selectionVersion = AtomicLong(0L)
+    /** Count of in-flight preference writes so stale DataStore echoes never roll back optimistic edits. */
+    private val pendingPrefsWrites = AtomicInteger(0)
 
     private var refreshJob: Job? = null
     private var compareJob: Job? = null
     private var addressJob: Job? = null
     private var historyJob: Job? = null
+    private var calendarJob: Job? = null
     private val initialStarted = AtomicBoolean(false)
     private var lastKnownKyivDate: String = KyivTime.today().toString()
+    private var lastAttemptElapsedMs: Long = -1L
     private var pendingProfileFromIntent: String? = null
 
     /** Localisation bound to the language currently stored in preferences. */
@@ -229,24 +244,36 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 var prefsInitialized = false
                 try {
                     preferencesStore.flow.collect { p ->
-                        _prefs.value = p
+                        val noPending = pendingPrefsWrites.get() == 0
+                        if (noPending) {
+                            _prefs.value = p
+                        }
                         _prefsLoaded.value = true
                         // Selected queue and comparison selection are optimistically
                         // owned by this ViewModel; DataStore emissions after the first
-                        // one are just echoes of our own writes and must not roll the
-                        // UI back when the user taps quickly.
+                        // one are only synced when no writes are in flight so echoes
+                        // never roll the UI back when the user taps quickly.
                         if (!prefsInitialized) {
                             prefsInitialized = true
                             val data = _dataState.value.data
-                            val (resolvedName, resolvedId) = resolveSelectedQueue(p.selectedQueue, p.selectedQueueId, data)
-                            _selectedQueueName.value = resolvedName
-                            _selectedQueueId.value = resolvedId
-                            _compareQueueNames.value = sanitizeCompareQueues(p.compareQueues, data)
-                            if (data != null) scheduleCompareRefresh()
+                            if (noPending) {
+                                val (resolvedName, resolvedId) = resolveSelectedQueue(p.selectedQueue, p.selectedQueueId, data)
+                                _selectedQueueName.value = resolvedName
+                                _selectedQueueId.value = resolvedId
+                                _compareQueueNames.value = sanitizeCompareQueues(p.compareQueues, data)
+                                if (data != null) {
+                                    reconcileActiveProfileQueue(resolvedName, resolvedId, data)
+                                    scheduleCompareRefresh()
+                                }
+                            }
                             val requested = pendingProfileFromIntent
                             pendingProfileFromIntent = null
-                            if (requested != null && p.profiles.any { it.id == requested } && p.activeProfileId != requested) {
-                                selectProfile(requested)
+                            if (requested != null && p.profiles.any { it.id == requested }) {
+                                _subScreens.value = emptyList()
+                                _selectedTab.value = AppTab.SCHEDULE
+                                if (noPending && p.activeProfileId != requested) {
+                                    selectProfile(requested)
+                                }
                             }
                         }
                     }
@@ -255,14 +282,18 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (_: Throwable) {
                     // Unreadable preferences must never keep the splash on screen
                     // forever; fall back to defaults and let the user continue.
+                    pendingProfileFromIntent = null
                     _prefsLoaded.value = true
                 }
             }
             launch {
                 reloadDiagnostics()
                 reloadNotificationHistory()
-                _calendarState.value = withContext(Dispatchers.IO) {
-                    runCatching { CalendarSyncManager.loadState(app) }.getOrDefault(CalendarSyncUiState())
+                val initialCalendar = withContext(Dispatchers.IO) {
+                    runCatching { CalendarSyncStore.loadState(app) }.getOrDefault(CalendarSyncUiState())
+                }
+                _calendarState.update { current ->
+                    initialCalendar.copy(syncing = initialCalendar.syncing || current.syncing)
                 }
             }
             if (initialStarted.compareAndSet(false, true)) {
@@ -299,11 +330,12 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             if (state.refreshing) return
             // Cooldown applies only to successful updates. After an error the
             // "Retry" buttons must work immediately.
-            if (state.data != null && state.error == null && state.lastAttemptAtMs > 0 &&
-                System.currentTimeMillis() - state.lastAttemptAtMs < MANUAL_COOLDOWN_MS
-            ) {
-                _messages.tryEmit(UiMessage(strings().msgDataAlreadyUpdated))
-                return
+            if (state.data != null && state.error == null && lastAttemptElapsedMs >= 0L) {
+                val elapsed = SystemClock.elapsedRealtime() - lastAttemptElapsedMs
+                if (elapsed in 0L until MANUAL_COOLDOWN_MS) {
+                    _messages.tryEmit(UiMessage(strings().msgDataAlreadyUpdated))
+                    return
+                }
             }
         }
         refreshInternal(manual, trigger = if (manual) "manual" else "auto")
@@ -333,43 +365,43 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 val historyChanges: List<NewHistoryVersion> = withContext(Dispatchers.IO) {
                     runCatching { historyStore.recordSnapshot(data, now) }.getOrDefault(emptyList())
                 }
-                DiagnosticsStore.record(
-                    app,
-                    RefreshAttempt(
-                        timestampMs = now,
-                        trigger = trigger,
-                        ok = true,
-                        transport = transport,
-                        fromCache = false,
-                        errorCode = null,
-                        errorRaw = null,
-                        durationMs = durationMs,
-                        fetchedAt = data.fetchedAt,
-                        revisionAt = data.revisionAt,
-                        warningsCount = data.warnings.size,
-                        appVersion = appVersion,
-                    ),
-                )
-                reloadDiagnostics()
+                val updatedDiagnostics = withContext(Dispatchers.IO) {
+                    try {
+                        DiagnosticsStore.record(
+                            app,
+                            RefreshAttempt(
+                                timestampMs = now,
+                                trigger = trigger,
+                                ok = true,
+                                transport = transport,
+                                fromCache = false,
+                                errorCode = null,
+                                errorRaw = null,
+                                durationMs = durationMs,
+                                fetchedAt = data.fetchedAt,
+                                revisionAt = data.revisionAt,
+                                warningsCount = data.warnings.size,
+                                appVersion = appVersion,
+                            ),
+                        )
+                    } catch (_: Throwable) {
+                        // Diagnostics persistence must never break refresh.
+                    }
+                    runCatching { DiagnosticsStore.list(app) }.getOrNull()
+                }
+                if (updatedDiagnostics != null) {
+                    _diagnostics.value = updatedDiagnostics
+                }
+                lastAttemptElapsedMs = SystemClock.elapsedRealtime()
                 applyData(
                     data = data,
                     transport = transport,
                     fromCache = false,
                     error = null,
+                    errorCode = null,
+                    errorRaw = null,
+                    lastAttemptAtMs = now,
                 )
-                _dataState.update {
-                    it.copy(
-                        data = data,
-                        transport = transport,
-                        fromCache = false,
-                        error = null,
-                        errorCode = null,
-                        errorRaw = null,
-                        refreshing = false,
-                        initialLoading = false,
-                        lastAttemptAtMs = now,
-                    )
-                }
                 if (manual) {
                     _messages.tryEmit(
                         UiMessage(s.msgDataUpdated(KyivTime.formatTimeShort(data.fetchedAt))),
@@ -380,23 +412,31 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 withContext(Dispatchers.IO) {
                     try {
                         EnergyNotifications.onDataRefreshed(app, previousData, data, historyChanges, now)
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Throwable) {
                         // Notification evaluation must never break refresh handling.
                     }
                 }
+                reloadNotificationHistory()
                 if (historyChanges.isNotEmpty()) {
                     val calendarResult = withContext(Dispatchers.IO) {
                         try {
                             CalendarSyncManager.autoSyncIfNeeded(app, _prefs.value, data)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                        } catch (ce: CancellationException) {
                             throw ce
                         } catch (_: Throwable) {
                             null
                         }
                     }
                     if (calendarResult != null) {
-                        _calendarState.value = withContext(Dispatchers.IO) {
-                            runCatching { CalendarSyncManager.loadState(app) }.getOrDefault(CalendarSyncUiState())
+                        val loadedCalendar = withContext(Dispatchers.IO) {
+                            runCatching { CalendarSyncStore.loadState(app) }.getOrNull()
+                        }
+                        if (loadedCalendar != null) {
+                            _calendarState.update { current ->
+                                loadedCalendar.copy(syncing = loadedCalendar.syncing || current.syncing)
+                            }
                         }
                     }
                 }
@@ -405,25 +445,34 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 val old = _dataState.value
                 val effective = data ?: old.data
                 val errorText = localizeRefreshError(s, result.errorCode, result.error)
-                DiagnosticsStore.record(
-                    app,
-                    RefreshAttempt(
-                        timestampMs = now,
-                        trigger = trigger,
-                        ok = false,
-                        transport = result.transport.ifBlank { "none" },
-                        fromCache = result.fromCache,
-                        errorCode = result.errorCode,
-                        errorRaw = result.error,
-                        durationMs = durationMs,
-                        fetchedAt = effective?.fetchedAt,
-                        revisionAt = effective?.revisionAt,
-                        warningsCount = 0,
-                        appVersion = appVersion,
-                    ),
-                )
-                reloadDiagnostics()
-                if (effective != null) {
+                val updatedDiagnostics = withContext(Dispatchers.IO) {
+                    try {
+                        DiagnosticsStore.record(
+                            app,
+                            RefreshAttempt(
+                                timestampMs = now,
+                                trigger = trigger,
+                                ok = false,
+                                transport = result.transport.ifBlank { "none" },
+                                fromCache = result.fromCache,
+                                errorCode = result.errorCode,
+                                errorRaw = result.error,
+                                durationMs = durationMs,
+                                fetchedAt = effective?.fetchedAt,
+                                revisionAt = effective?.revisionAt,
+                                warningsCount = 0,
+                                appVersion = appVersion,
+                            ),
+                        )
+                    } catch (_: Throwable) {
+                        // Diagnostics persistence must never break refresh.
+                    }
+                    runCatching { DiagnosticsStore.list(app) }.getOrNull()
+                }
+                if (updatedDiagnostics != null) {
+                    _diagnostics.value = updatedDiagnostics
+                }
+                if (effective != null && effective !== old.data) {
                     // Any data shown after a failed refresh is served from the
                     // local cache, regardless of how it was originally fetched.
                     applyData(
@@ -431,20 +480,24 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                         transport = "cache",
                         fromCache = true,
                         error = errorText,
-                    )
-                }
-                _dataState.update {
-                    it.copy(
-                        data = effective,
-                        refreshing = false,
-                        initialLoading = false,
-                        lastAttemptAtMs = now,
-                        error = errorText,
                         errorCode = result.errorCode,
                         errorRaw = result.error,
-                        fromCache = if (effective != null) true else it.fromCache,
-                        transport = if (effective != null) "cache" else it.transport,
+                        lastAttemptAtMs = now,
                     )
+                } else {
+                    _dataState.update {
+                        it.copy(
+                            data = effective,
+                            refreshing = false,
+                            initialLoading = false,
+                            lastAttemptAtMs = now,
+                            error = errorText,
+                            errorCode = result.errorCode,
+                            errorRaw = result.error,
+                            fromCache = if (effective != null) true else it.fromCache,
+                            transport = if (effective != null) "cache" else it.transport,
+                        )
+                    }
                 }
                 if (manual && effective != null) {
                     _messages.tryEmit(
@@ -479,7 +532,8 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         val lastSuccess = KyivTime.parseIsoMillis(state.data?.fetchedAt) ?: 0L
         val lastActivity = maxOf(lastSuccess, state.lastAttemptAtMs)
         val threshold = if (state.error != null) RETRY_AFTER_ERROR_MS else RESUME_REFRESH_MS
-        if (now - lastActivity >= threshold) {
+        val elapsed = now - lastActivity
+        if (elapsed < 0L || elapsed >= threshold) {
             refreshInternal(manual = false, trigger = "resume")
         }
     }
@@ -526,12 +580,21 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         val now = System.currentTimeMillis()
         val lastSuccess = KyivTime.parseIsoMillis(state.data.fetchedAt) ?: 0L
         val lastActivity = maxOf(lastSuccess, state.lastAttemptAtMs)
-        if (now - lastActivity >= PERIODIC_REFRESH_MS) {
+        val elapsed = now - lastActivity
+        if (elapsed < 0L || elapsed >= PERIODIC_REFRESH_MS) {
             refreshInternal(manual = false, trigger = "auto")
         }
     }
 
-    private fun applyData(data: AppData, transport: String, fromCache: Boolean, error: String?) {
+    private fun applyData(
+        data: AppData,
+        transport: String,
+        fromCache: Boolean,
+        error: String?,
+        errorCode: String? = null,
+        errorRaw: String? = null,
+        lastAttemptAtMs: Long? = null,
+    ) {
         val dates = data.days.map { it.date }
         val hadDataBefore = _dataState.value.data != null
         val liveToday = KyivTime.today().toString()
@@ -573,8 +636,11 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 transport = transport,
                 fromCache = fromCache,
                 error = error,
+                errorCode = errorCode,
+                errorRaw = errorRaw,
                 initialLoading = false,
                 refreshing = false,
+                lastAttemptAtMs = lastAttemptAtMs ?: it.lastAttemptAtMs,
             )
         }
         WidgetUpdater.updateAll(app)
@@ -644,8 +710,10 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
      * [prefsWriteMutex] so it cannot clobber a concurrent edit.
      */
     private fun reconcileActiveProfileQueue(resolvedName: String, resolvedId: Long, data: AppData) {
+        if (!_prefsLoaded.value) return
         val active = _prefs.value.activeProfile()
         if (active.queueName == resolvedName && active.queueId == resolvedId) return
+        selectionVersion.incrementAndGet()
         _prefs.update { prefs ->
             val currentActive = prefs.activeProfile()
             prefs.copy(
@@ -660,22 +728,30 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = resolvedId,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                // Re-derive from the latest persisted selection: a resolution
-                // captured before preferences loaded must not overwrite it.
-                val (latestName, latestId) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, data)
-                val latestActive = latest.activeProfile()
-                if (latestActive.queueName == latestName && latestActive.queueId == latestId &&
-                    latest.selectedQueue == latestName && latest.selectedQueueId == latestId
-                ) {
-                    return@withLock
+            try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val latestData = _dataState.value.data ?: data
+                    // Re-derive from the latest persisted selection: a resolution
+                    // captured before preferences loaded must not overwrite it.
+                    val (latestName, latestId) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)
+                    val latestActive = latest.activeProfile()
+                    if (latestActive.queueName == latestName && latestActive.queueId == latestId &&
+                        latest.selectedQueue == latestName && latest.selectedQueueId == latestId
+                    ) {
+                        return@withLock
+                    }
+                    val updated = latest.profiles.map {
+                        if (it.id == latestActive.id) it.copy(queueName = latestName, queueId = latestId) else it
+                    }
+                    preferencesStore.persistProfiles(updated, latestActive.id, latestName, latestId)
                 }
-                val updated = latest.profiles.map {
-                    if (it.id == latestActive.id) it.copy(queueName = latestName, queueId = latestId) else it
-                }
-                preferencesStore.persistProfiles(updated, latestActive.id, latestName, latestId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
         }
     }
@@ -691,11 +767,17 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openSubScreen(screen: AppSubScreen) {
-        _subScreens.update { it + screen }
+        if (_subScreens.value.lastOrNull() == screen) return
+        _subScreens.update { stack ->
+            if (stack.lastOrNull() == screen) stack else stack.filterNot { it == screen } + screen
+        }
         when (screen) {
             AppSubScreen.ADDRESS_SEARCH -> ensureAddressLoaded()
             AppSubScreen.NOTIFICATION_HISTORY -> reloadNotificationHistory()
-            AppSubScreen.DIAGNOSTICS -> reloadDiagnostics()
+            AppSubScreen.DIAGNOSTICS -> {
+                reloadDiagnostics()
+                reloadNotificationHistory()
+            }
             else -> Unit
         }
     }
@@ -725,6 +807,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             postMessage(strings().msgGavNoSchedule)
             return
         }
+        selectionVersion.incrementAndGet()
         _selectedQueueName.value = queue.name
         _selectedQueueId.value = queue.id
         _prefs.update { prefs ->
@@ -737,14 +820,21 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = queue.id,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                val active = latest.activeProfile()
-                val updatedProfiles = latest.profiles.map { profile ->
-                    if (profile.id == active.id) profile.copy(queueName = queue.name, queueId = queue.id) else profile
+            try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val active = latest.activeProfile()
+                    val updatedProfiles = latest.profiles.map { profile ->
+                        if (profile.id == active.id) profile.copy(queueName = queue.name, queueId = queue.id) else profile
+                    }
+                    preferencesStore.persistProfiles(updatedProfiles, active.id, queue.name, queue.id)
                 }
-                preferencesStore.persistProfiles(updatedProfiles, active.id, queue.name, queue.id)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
             WidgetUpdater.updateAll(app)
             BackgroundWork.scheduleNextTransitionCheck(app)
@@ -791,8 +881,19 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (cleaned == _compareQueueNames.value) return
         _compareQueueNames.value = cleaned
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(compareQueues = cleaned) }
         scheduleCompareRefresh()
-        viewModelScope.launch { preferencesStore.setCompareQueues(cleaned) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setCompareQueues(cleaned) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     fun toggleCompareQueue(name: String) {
@@ -817,8 +918,19 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         val ordered = if (available != null) updated.filter { it in available }.distinct() else updated
         if (ordered.size < 2) return
         _compareQueueNames.value = ordered
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(compareQueues = ordered) }
         scheduleCompareRefresh()
-        viewModelScope.launch { preferencesStore.setCompareQueues(ordered) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setCompareQueues(ordered) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     private fun scheduleCompareRefresh() {
@@ -1146,15 +1258,43 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 val subQueues = result.items.filter { it.queueType == "sub" }
                 if (label.isNotBlank() && subQueues.isNotEmpty()) {
                     val now = System.currentTimeMillis()
-                    subQueues.forEach { q ->
-                        preferencesStore.addRecentAddress(
-                            RecentAddress(
-                                label = label,
-                                queueName = q.queueName,
-                                queueId = q.queueId,
-                                savedAt = now,
-                            )
-                        )
+                    pendingPrefsWrites.incrementAndGet()
+                    var wroteRecents = false
+                    try {
+                        prefsWriteMutex.withLock {
+                            subQueues.forEach { q ->
+                                preferencesStore.addRecentAddress(
+                                    RecentAddress(
+                                        label = label,
+                                        queueName = q.queueName,
+                                        queueId = q.queueId,
+                                        savedAt = now,
+                                    ),
+                                )
+                            }
+                        }
+                        wroteRecents = true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Recent shortcuts are best effort; the resolved address stays visible.
+                    } finally {
+                        pendingPrefsWrites.decrementAndGet()
+                    }
+                    if (wroteRecents && pendingPrefsWrites.get() == 0) {
+                        // The DataStore echo was deliberately ignored while the write
+                        // was in flight; refresh the optimistic prefs once it settles so
+                        // the "Recent addresses" block updates without an app restart.
+                        try {
+                            val latest = preferencesStore.flow.first()
+                            if (pendingPrefsWrites.get() == 0) {
+                                _prefs.update { it.copy(recentAddresses = latest.recentAddresses) }
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            // Keep the previous recent list on a transient read error.
+                        }
                     }
                 }
             } else {
@@ -1222,6 +1362,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             postMessage(strings().msgGavNoSchedule)
             return
         }
+        selectionVersion.incrementAndGet()
         _selectedQueueName.value = queue.name
         _selectedQueueId.value = queue.id
         _selectedTab.value = AppTab.SCHEDULE
@@ -1238,37 +1379,55 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = queue.id,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                val active = latest.activeProfile()
-                val updatedProfiles = latest.profiles.map { profile ->
-                    if (profile.id == active.id) profile.copy(queueName = queue.name, queueId = queue.id) else profile
+            try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val active = latest.activeProfile()
+                    val updatedProfiles = latest.profiles.map { profile ->
+                        if (profile.id == active.id) profile.copy(queueName = queue.name, queueId = queue.id) else profile
+                    }
+                    preferencesStore.persistProfiles(updatedProfiles, active.id, queue.name, queue.id)
                 }
-                preferencesStore.persistProfiles(updatedProfiles, active.id, queue.name, queue.id)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
             WidgetUpdater.updateAll(app)
             BackgroundWork.scheduleNextTransitionCheck(app)
             BackgroundWork.syncMode(app)
+            reloadHistoryIfNeeded()
         }
     }
 
     fun clearRecentAddresses() {
-        viewModelScope.launch { preferencesStore.clearRecentAddresses() }
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(recentAddresses = emptyList()) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.clearRecentAddresses() }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     /** Entry point for notification taps; switches to the requested profile and opens the schedule. */
     fun openProfileFromNotification(profileId: String?) {
         if (profileId.isNullOrBlank()) return
-        _subScreens.value = emptyList()
-        _selectedTab.value = AppTab.SCHEDULE
         if (!_prefsLoaded.value) {
             pendingProfileFromIntent = profileId
             return
         }
-        if (_prefs.value.profiles.any { it.id == profileId }) {
-            selectProfile(profileId)
-        }
+        _subScreens.value = emptyList()
+        _selectedTab.value = AppTab.SCHEDULE
+        if (_prefs.value.profiles.none { it.id == profileId }) return
+        selectProfile(profileId)
     }
 
     // -----------------------------------------------------------------------
@@ -1277,23 +1436,64 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setThemeMode(mode: String) {
         if (mode !in setOf("system", "light", "dark")) return
-        viewModelScope.launch { preferencesStore.setThemeMode(mode) }
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(themeMode = mode) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setThemeMode(mode) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { preferencesStore.setDynamicColor(enabled) }
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(dynamicColor = enabled) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setDynamicColor(enabled) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     fun setLanguage(language: String) {
         val normalized = AppLanguage.normalize(language)
+        selectionVersion.incrementAndGet()
         _prefs.update { it.copy(language = normalized) }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsWriteMutex.withLock {
-                preferencesStore.setLanguage(normalized)
+            try {
+                prefsWriteMutex.withLock {
+                    preferencesStore.setLanguage(normalized)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
+            if (_prefs.value.language != normalized) return@launch
             val s = AppStrings.forLanguage(app, normalized)
             relocalizeStoredText(s)
-            EnergyNotifications.createChannels(app, s)
+            withContext(Dispatchers.IO) {
+                val latestLanguage = try {
+                    preferencesStore.flow.first().language
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    _prefs.value.language
+                }
+                EnergyNotifications.createChannels(app, AppStrings.forLanguage(app, latestLanguage))
+            }
+            if (_prefs.value.language != normalized) return@launch
             WidgetUpdater.updateAll(app)
         }
     }
@@ -1331,14 +1531,34 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(notificationsEnabled = enabled) }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            preferencesStore.setNotificationsEnabled(enabled)
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setNotificationsEnabled(enabled) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
             BackgroundWork.syncMode(app)
         }
     }
 
     fun markNotificationPromptShown() {
-        viewModelScope.launch { preferencesStore.setNotificationPromptShown(true) }
+        selectionVersion.incrementAndGet()
+        _prefs.update { it.copy(notificationPromptShown = true) }
+        pendingPrefsWrites.incrementAndGet()
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setNotificationPromptShown(true) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
+        }
     }
 
     fun sendTestNotification() {
@@ -1374,6 +1594,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val queueChanged = _selectedQueueId.value != resolvedId || _selectedQueueName.value != resolvedName
+        val version = selectionVersion.incrementAndGet()
         _selectedQueueName.value = resolvedName
         _selectedQueueId.value = resolvedId
         if (queueChanged) {
@@ -1390,30 +1611,39 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = resolvedId,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            var latestSnapshot: UserPrefs? = null
-            val persistedSelection: Pair<String, Long>? = prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                latestSnapshot = latest
-                val latestProfile = latest.profiles.firstOrNull { it.id == profile.id }
-                    ?: return@withLock null
-                val (name, id) = resolveSelectedQueue(latestProfile.queueName, latestProfile.queueId, data)
-                val updated = latest.profiles.map {
-                    if (it.id == profile.id) it.copy(queueName = name, queueId = id) else it
+            val persistedSelection: Pair<String, Long>? = try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val latestData = _dataState.value.data
+                    val latestProfile = latest.profiles.firstOrNull { it.id == profile.id }
+                    if (latestProfile == null) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                            val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)
+                            _selectedQueueName.value = name
+                            _selectedQueueId.value = id
+                        }
+                        return@withLock null
+                    }
+                    val (name, id) = resolveSelectedQueue(latestProfile.queueName, latestProfile.queueId, latestData)
+                    val updated = latest.profiles.map {
+                        if (it.id == profile.id) it.copy(queueName = name, queueId = id) else it
+                    }
+                    preferencesStore.persistProfiles(updated, profile.id, name, id)
+                    name to id
                 }
-                preferencesStore.persistProfiles(updated, profile.id, name, id)
-                name to id
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
-            if (persistedSelection == null) {
-                val latest = latestSnapshot ?: return@launch
-                _prefs.value = latest
-                val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, data)
-                _selectedQueueName.value = name
-                _selectedQueueId.value = id
-                return@launch
-            }
+            if (persistedSelection == null) return@launch
             val (persistedName, persistedId) = persistedSelection
-            if (_selectedQueueName.value != persistedName || _selectedQueueId.value != persistedId) {
+            if (selectionVersion.get() == version &&
+                (_selectedQueueName.value != persistedName || _selectedQueueId.value != persistedId)
+            ) {
                 _selectedQueueName.value = persistedName
                 _selectedQueueId.value = persistedId
             }
@@ -1455,6 +1685,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             _selectedQueueName.value to _selectedQueueId.value
         }
         val queueChanged = activeQueueId != _selectedQueueId.value || activeName != _selectedQueueName.value
+        val version = selectionVersion.incrementAndGet()
         if (activeChanged || active.id == prepared.id) {
             _selectedQueueName.value = activeName
             _selectedQueueId.value = activeQueueId
@@ -1471,38 +1702,50 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = activeQueueId,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            val persisted = prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                val latestExists = latest.profiles.any { it.id == prepared.id }
-                if (!latestExists && latest.profiles.size >= AddressProfile.MAX_PROFILES) {
-                    return@withLock false
+            val persisted = try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val latestData = _dataState.value.data
+                    val latestExists = latest.profiles.any { it.id == prepared.id }
+                    if (!latestExists && latest.profiles.size >= AddressProfile.MAX_PROFILES) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                            val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)
+                            _selectedQueueName.value = name
+                            _selectedQueueId.value = id
+                        }
+                        return@withLock false
+                    }
+                    val latestResolved = resolveProfileQueue(sanitized, latestData)
+                    val latestPrepared = prepared.copy(
+                        queueName = latestResolved.first,
+                        queueId = latestResolved.second,
+                    )
+                    val latestUpdated = if (latestExists) {
+                        latest.profiles.map { if (it.id == latestPrepared.id) latestPrepared else it }
+                    } else {
+                        latest.profiles + latestPrepared
+                    }
+                    val latestActiveId = if (makeActive) latestPrepared.id else latest.activeProfileId
+                        .takeIf { id -> latestUpdated.any { it.id == id } } ?: latestUpdated.first().id
+                    val latestActive = latestUpdated.first { it.id == latestActiveId }
+                    val latestActiveChanged = latestActiveId != latest.activeProfileId
+                    val (latestName, latestQueueId) = if (latestActiveChanged || latestActive.id == latestPrepared.id) {
+                        resolveSelectedQueue(latestActive.queueName, latestActive.queueId, latestData)
+                    } else {
+                        latest.selectedQueue to latest.selectedQueueId
+                    }
+                    preferencesStore.persistProfiles(latestUpdated, latestActiveId, latestName, latestQueueId)
+                    true
                 }
-                val latestUpdated = if (latestExists) {
-                    latest.profiles.map { if (it.id == prepared.id) prepared else it }
-                } else {
-                    latest.profiles + prepared
-                }
-                val latestActiveId = if (makeActive) prepared.id else latest.activeProfileId
-                    .takeIf { id -> latestUpdated.any { it.id == id } } ?: latestUpdated.first().id
-                val latestActive = latestUpdated.first { it.id == latestActiveId }
-                val latestActiveChanged = latestActiveId != latest.activeProfileId
-                val (latestName, latestQueueId) = if (latestActiveChanged || latestActive.id == prepared.id) {
-                    resolveSelectedQueue(latestActive.queueName, latestActive.queueId, data)
-                } else {
-                    latest.selectedQueue to latest.selectedQueueId
-                }
-                preferencesStore.persistProfiles(latestUpdated, latestActiveId, latestName, latestQueueId)
-                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
             if (!persisted) {
-                val latest = runCatching { preferencesStore.flow.first() }.getOrNull()
-                if (latest != null) {
-                    _prefs.value = latest
-                    val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, data)
-                    _selectedQueueName.value = name
-                    _selectedQueueId.value = id
-                }
                 postMessage(strings().raw(R.string.core_msg_profile_limit, AddressProfile.MAX_PROFILES))
                 return@launch
             }
@@ -1533,6 +1776,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             _selectedQueueName.value to _selectedQueueId.value
         }
+        val version = selectionVersion.incrementAndGet()
         if (activeChanged) {
             _selectedQueueName.value = activeName
             _selectedQueueId.value = activeQueueId
@@ -1547,25 +1791,47 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedQueueId = activeQueueId,
             )
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            val outcome = prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                if (latest.profiles.size <= 1) return@withLock DeleteProfileOutcome.LAST_PROFILE
-                val latestRemaining = latest.profiles.filterNot { it.id == profileId }
-                if (latestRemaining.size == latest.profiles.size) {
-                    return@withLock DeleteProfileOutcome.NOT_FOUND
+            val outcome = try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    val latestData = _dataState.value.data
+                    if (latest.profiles.size <= 1) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                            val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)
+                            _selectedQueueName.value = name
+                            _selectedQueueId.value = id
+                        }
+                        return@withLock DeleteProfileOutcome.LAST_PROFILE
+                    }
+                    val latestRemaining = latest.profiles.filterNot { it.id == profileId }
+                    if (latestRemaining.size == latest.profiles.size) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                            val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, latestData)
+                            _selectedQueueName.value = name
+                            _selectedQueueId.value = id
+                        }
+                        return@withLock DeleteProfileOutcome.NOT_FOUND
+                    }
+                    val latestActiveChanged = latest.activeProfileId == profileId
+                    val latestActiveId = if (latestActiveChanged) latestRemaining.first().id else latest.activeProfileId
+                        .takeIf { id -> latestRemaining.any { it.id == id } } ?: latestRemaining.first().id
+                    val latestActive = latestRemaining.first { it.id == latestActiveId }
+                    val (latestName, latestQueueId) = if (latestActiveChanged) {
+                        resolveSelectedQueue(latestActive.queueName, latestActive.queueId, latestData)
+                    } else {
+                        latest.selectedQueue to latest.selectedQueueId
+                    }
+                    preferencesStore.persistProfiles(latestRemaining, latestActiveId, latestName, latestQueueId)
+                    DeleteProfileOutcome.DELETED
                 }
-                val latestActiveChanged = latest.activeProfileId == profileId
-                val latestActiveId = if (latestActiveChanged) latestRemaining.first().id else latest.activeProfileId
-                    .takeIf { id -> latestRemaining.any { it.id == id } } ?: latestRemaining.first().id
-                val latestActive = latestRemaining.first { it.id == latestActiveId }
-                val (latestName, latestQueueId) = if (latestActiveChanged) {
-                    resolveSelectedQueue(latestActive.queueName, latestActive.queueId, data)
-                } else {
-                    latest.selectedQueue to latest.selectedQueueId
-                }
-                preferencesStore.persistProfiles(latestRemaining, latestActiveId, latestName, latestQueueId)
-                DeleteProfileOutcome.DELETED
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
             when (outcome) {
                 DeleteProfileOutcome.DELETED -> {
@@ -1576,24 +1842,9 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                     postMessage(strings().raw(R.string.core_msg_profile_deleted))
                 }
                 DeleteProfileOutcome.LAST_PROFILE -> {
-                    val latest = runCatching { preferencesStore.flow.first() }.getOrNull()
-                    if (latest != null) {
-                        _prefs.value = latest
-                        val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, data)
-                        _selectedQueueName.value = name
-                        _selectedQueueId.value = id
-                    }
                     postMessage(strings().raw(R.string.core_msg_last_profile))
                 }
-                DeleteProfileOutcome.NOT_FOUND -> {
-                    val latest = runCatching { preferencesStore.flow.first() }.getOrNull()
-                    if (latest != null) {
-                        _prefs.value = latest
-                        val (name, id) = resolveSelectedQueue(latest.selectedQueue, latest.selectedQueueId, data)
-                        _selectedQueueName.value = name
-                        _selectedQueueId.value = id
-                    }
-                }
+                DeleteProfileOutcome.NOT_FOUND -> Unit
             }
         }
     }
@@ -1603,22 +1854,45 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         val current = _prefs.value
         if (current.profiles.none { it.id == profileId }) return
         val sanitizedRules = rules.sanitized()
+        val version = selectionVersion.incrementAndGet()
         val updated = current.profiles.map {
             if (it.id == profileId) it.copy(notifications = sanitizedRules) else it
         }
         _prefs.update { it.copy(profiles = updated) }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            val persisted = prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                if (latest.profiles.none { it.id == profileId }) return@withLock false
-                val latestUpdated = latest.profiles.map {
-                    if (it.id == profileId) it.copy(notifications = sanitizedRules) else it
+            val persisted = try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    if (latest.profiles.none { it.id == profileId }) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                        }
+                        return@withLock false
+                    }
+                    val latestUpdated = latest.profiles.map {
+                        if (it.id == profileId) it.copy(notifications = sanitizedRules) else it
+                    }
+                    val active = latest.activeProfile()
+                    preferencesStore.persistProfiles(latestUpdated, active.id, latest.selectedQueue, latest.selectedQueueId)
+                    true
                 }
-                val active = latest.activeProfile()
-                preferencesStore.persistProfiles(latestUpdated, active.id, latest.selectedQueue, latest.selectedQueueId)
-                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (selectionVersion.get() == version) {
+                    _prefs.value = current
+                }
+                false
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
-            if (persisted) BackgroundWork.syncMode(app)
+            if (persisted) {
+                BackgroundWork.syncMode(app)
+                postMessage(strings().raw(R.string.nset_rules_saved))
+            } else {
+                postMessage(strings().coreErrorInternal)
+            }
         }
     }
 
@@ -1631,8 +1905,12 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         colorIndex: Int,
     ) {
         val data = _dataState.value.data
-        val queue = data?.queues?.firstOrNull { it.id == queueId && it.type == "sub" }
-            ?: data?.subQueues()?.firstOrNull { it.name == queueName }
+        val sub = data?.subQueues().orEmpty()
+        val queue = if (queueId > 0L) {
+            sub.firstOrNull { it.id == queueId }
+        } else {
+            sub.firstOrNull { it.name == queueName }
+        }
         if (queue == null) {
             postMessage(strings().msgQueueMissing(queueName))
             return
@@ -1652,19 +1930,30 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             notifications = NotificationRules(),
             createdAt = System.currentTimeMillis(),
         ).sanitized()
+        val version = selectionVersion.incrementAndGet()
         _prefs.update { it.copy(profiles = it.profiles + profile) }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            val created = prefsWriteMutex.withLock {
-                val latest = preferencesStore.flow.first()
-                if (latest.profiles.size >= AddressProfile.MAX_PROFILES) return@withLock false
-                val updated = latest.profiles + profile
-                val active = latest.activeProfile()
-                preferencesStore.persistProfiles(updated, active.id, latest.selectedQueue, latest.selectedQueueId)
-                true
+            val created = try {
+                prefsWriteMutex.withLock {
+                    val latest = preferencesStore.flow.first()
+                    if (latest.profiles.size >= AddressProfile.MAX_PROFILES) {
+                        if (selectionVersion.get() == version) {
+                            _prefs.value = latest
+                        }
+                        return@withLock false
+                    }
+                    val updated = latest.profiles + profile
+                    val active = latest.activeProfile()
+                    preferencesStore.persistProfiles(updated, active.id, latest.selectedQueue, latest.selectedQueueId)
+                    true
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
             if (!created) {
-                val latest = runCatching { preferencesStore.flow.first() }.getOrNull()
-                if (latest != null) _prefs.value = latest
                 postMessage(strings().raw(R.string.core_msg_profile_limit, AddressProfile.MAX_PROFILES))
                 return@launch
             }
@@ -1819,11 +2108,19 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setBackgroundMode(mode: String) {
         val normalized = BackgroundModes.normalize(mode)
+        selectionVersion.incrementAndGet()
         if (normalized != _prefs.value.backgroundMode) {
             _prefs.update { it.copy(backgroundMode = normalized) }
         }
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
-            preferencesStore.setBackgroundMode(normalized)
+            try {
+                prefsWriteMutex.withLock { preferencesStore.setBackgroundMode(normalized) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
+            }
             BackgroundWork.syncMode(app)
         }
     }
@@ -1843,21 +2140,36 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun writeTextToUri(uri: Uri, content: String, successMessage: String) {
         val ok = withContext(Dispatchers.IO) {
             val bytes = content.toByteArray(Charsets.UTF_8)
-            val wroteTruncate = try {
-                app.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
-                    stream.write(bytes)
-                    true
-                } ?: false
+            val resolver = app.contentResolver
+            var stream: OutputStream? = try {
+                resolver.openOutputStream(uri, "wt")
             } catch (_: Throwable) {
-                false
+                null
             }
-            if (wroteTruncate) return@withContext true
-            // Some document providers reject the "wt" mode; fall back to plain "w".
+            var usedFallback = false
+            if (stream == null) {
+                // Some document providers reject the "wt" mode; fall back to plain "w"
+                // only when opening with "wt" failed before any bytes were written.
+                usedFallback = true
+                stream = try {
+                    resolver.openOutputStream(uri, "w")
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (stream == null) return@withContext false
             try {
-                app.contentResolver.openOutputStream(uri, "w")?.use { stream ->
-                    stream.write(bytes)
-                    true
-                } ?: false
+                stream.use { out ->
+                    if (usedFallback && out is FileOutputStream) {
+                        try {
+                            out.channel.truncate(0L)
+                        } catch (_: Throwable) {
+                            // Best effort on non-seekable streams.
+                        }
+                    }
+                    out.write(bytes)
+                }
+                true
             } catch (_: Throwable) {
                 false
             }
@@ -1879,7 +2191,10 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                         if (total > maxBytes) return@use null
                         out.write(buffer, 0, read)
                     }
-                    String(out.toByteArray(), Charsets.UTF_8)
+                    val decoder = Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    decoder.decode(ByteBuffer.wrap(out.toByteArray())).toString()
                 }
             } catch (_: Throwable) {
                 null
@@ -1971,17 +2286,19 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 runCatching {
                     val active = prefs.activeProfile()
                     val orderedProfiles = listOf(active) + prefs.profiles.filterNot { it.id == active.id }
-                    val queueIds = orderedProfiles.mapNotNull { profile ->
-                        data.subQueues().firstOrNull { it.id == profile.queueId }?.id
-                            ?: data.subQueues().firstOrNull { it.name == profile.queueName }?.id
-                    }.distinct()
+                    val calStrings = calendarStrings(s)
+                    val subQueueIds = data.subQueues().map { it.id }.toHashSet()
+                    val queueIds = resolveProfileQueues(orderedProfiles, data, calStrings)
+                        .map { it.queueId }
+                        .filter { it in subQueueIds }
+                        .distinct()
                     val historyByQueue = queueIds.associateWith { loadAllHistoryForQueue(it) }
                         .filterValues { it.isNotEmpty() }
                     IcsBuilder.build(
                         IcsBuildInput(
                             appVersion = appVersion,
                             generatedAtMs = System.currentTimeMillis(),
-                            strings = calendarStrings(s),
+                            strings = calStrings,
                             profiles = orderedProfiles,
                             data = data,
                             historyByQueue = historyByQueue,
@@ -1998,7 +2315,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         val dates = runCatching { historyStore.availableDates(queueId, limit = 30) }.getOrDefault(emptyList())
         return dates.flatMap { date ->
             runCatching { historyStore.versions(queueId, date) }.getOrDefault(emptyList())
-        }.sortedWith(compareBy<ScheduleVersion> { it.capturedAtMs }.thenBy { it.id })
+        }.sortedBy { it.id }
     }
 
     fun writeBackup(uri: Uri) {
@@ -2041,55 +2358,66 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             postMessage(strings().raw(R.string.core_backup_invalid))
             return
         }
+        val version = selectionVersion.incrementAndGet()
+        pendingPrefsWrites.incrementAndGet()
         viewModelScope.launch {
             val data = _dataState.value.data
-            val restoredPrefs = prefsWriteMutex.withLock {
-                val active = payload.profiles.firstOrNull { it.id == payload.activeProfileId } ?: firstProfile
-                val language = AppLanguage.normalize(payload.language)
-                val (resolvedName, resolvedId) = resolveSelectedQueue(active.queueName, active.queueId, data)
-                val resolvedProfiles = payload.profiles.map { profile ->
-                    if (profile.id == active.id) {
-                        profile.copy(queueName = resolvedName, queueId = resolvedId)
-                    } else {
-                        profile
+            val restoredPrefs = try {
+                prefsWriteMutex.withLock {
+                    val latestData = _dataState.value.data
+                    val active = payload.profiles.firstOrNull { it.id == payload.activeProfileId } ?: firstProfile
+                    val language = AppLanguage.normalize(payload.language)
+                    val (resolvedName, resolvedId) = resolveSelectedQueue(active.queueName, active.queueId, latestData)
+                    val resolvedProfiles = payload.profiles.map { profile ->
+                        if (profile.id == active.id) {
+                            profile.copy(queueName = resolvedName, queueId = resolvedId)
+                        } else {
+                            profile
+                        }
                     }
+                    val sanitizedCompare = sanitizeCompareQueues(payload.compareQueues, latestData)
+                    preferencesStore.restoreState(
+                        profiles = resolvedProfiles,
+                        activeProfileId = active.id,
+                        compareQueues = sanitizedCompare,
+                        themeMode = payload.themeMode,
+                        dynamicColor = payload.dynamicColor,
+                        language = language,
+                        notificationsEnabled = payload.notificationsEnabled,
+                        backgroundMode = payload.backgroundMode,
+                        recentAddresses = payload.recentAddresses,
+                    )
+                    val manual = UserPrefs(
+                        selectedQueue = resolvedName,
+                        selectedQueueId = resolvedId,
+                        compareQueues = sanitizedCompare,
+                        themeMode = payload.themeMode,
+                        dynamicColor = payload.dynamicColor,
+                        recentAddresses = payload.recentAddresses,
+                        language = language,
+                        notificationsEnabled = payload.notificationsEnabled,
+                        notificationPromptShown = _prefs.value.notificationPromptShown,
+                        profiles = resolvedProfiles,
+                        activeProfileId = active.id,
+                        backgroundMode = BackgroundModes.normalize(payload.backgroundMode),
+                    )
+                    // Apply synchronously so the DataStore echo of the restore matches
+                    // the UI state instead of rolling it back.
+                    _prefs.value = manual
+                    manual
                 }
-                val sanitizedCompare = sanitizeCompareQueues(payload.compareQueues, data)
-                preferencesStore.restoreState(
-                    profiles = resolvedProfiles,
-                    activeProfileId = active.id,
-                    compareQueues = sanitizedCompare,
-                    themeMode = payload.themeMode,
-                    dynamicColor = payload.dynamicColor,
-                    language = language,
-                    notificationsEnabled = payload.notificationsEnabled,
-                    backgroundMode = payload.backgroundMode,
-                    recentAddresses = payload.recentAddresses,
-                )
-                val manual = UserPrefs(
-                    selectedQueue = resolvedName,
-                    selectedQueueId = resolvedId,
-                    compareQueues = sanitizedCompare,
-                    themeMode = payload.themeMode,
-                    dynamicColor = payload.dynamicColor,
-                    recentAddresses = payload.recentAddresses,
-                    language = language,
-                    notificationsEnabled = payload.notificationsEnabled,
-                    notificationPromptShown = _prefs.value.notificationPromptShown,
-                    profiles = resolvedProfiles,
-                    activeProfileId = active.id,
-                    backgroundMode = BackgroundModes.normalize(payload.backgroundMode),
-                )
-                // Apply synchronously so the DataStore echo of the restore matches
-                // the UI state instead of rolling it back.
-                _prefs.value = manual
-                manual
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                pendingPrefsWrites.decrementAndGet()
             }
-            _selectedQueueName.value = restoredPrefs.selectedQueue
-            _selectedQueueId.value = restoredPrefs.selectedQueueId
-            _followToday.value = true
-            _scheduleDate.value = KyivTime.today().toString()
-            _compareQueueNames.value = restoredPrefs.compareQueues
+            if (selectionVersion.get() == version) {
+                _selectedQueueName.value = restoredPrefs.selectedQueue
+                _selectedQueueId.value = restoredPrefs.selectedQueueId
+                _followToday.value = true
+                _scheduleDate.value = KyivTime.today().toString()
+                _compareQueueNames.value = restoredPrefs.compareQueues
+            }
             val s = AppStrings.forLanguage(app, restoredPrefs.language)
             relocalizeStoredText(s)
             withContext(Dispatchers.IO) {
@@ -2106,7 +2434,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             reloadHistory()
             reloadDiagnostics()
             reloadNotificationHistory()
-            withContext(Dispatchers.IO) {
+            val loadedCalendar = withContext(Dispatchers.IO) {
                 try {
                     CalendarSyncManager.resetAfterRestore(app)
                 } catch (ce: CancellationException) {
@@ -2123,15 +2451,22 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                         // Calendar reconciliation is best effort.
                     }
                 }
-                _calendarState.value = runCatching { CalendarSyncManager.loadState(app) }
-                    .getOrDefault(CalendarSyncUiState())
+                runCatching { CalendarSyncStore.loadState(app) }.getOrNull()
+            }
+            if (loadedCalendar != null) {
+                _calendarState.update { current ->
+                    loadedCalendar.copy(
+                        syncing = loadedCalendar.syncing || (calendarJob?.isActive == true) || current.syncing,
+                    )
+                }
             }
             postMessage(s.raw(R.string.core_backup_restored))
         }
     }
 
     fun syncCalendar() {
-        viewModelScope.launch {
+        if (calendarJob?.isActive == true || _calendarState.value.syncing) return
+        calendarJob = viewModelScope.launch {
             val s = strings()
             val data = _dataState.value.data
             if (data == null) {
@@ -2139,51 +2474,53 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             val prefs = _prefs.value
-            val previous = _calendarState.value
-            _calendarState.value = previous.copy(syncing = true, errorCode = null)
+            _calendarState.update { it.copy(syncing = true, errorCode = null) }
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                try {
                     val active = prefs.activeProfile()
                     val orderedProfiles = listOf(active) + prefs.profiles.filterNot { it.id == active.id }
-                    val queueIds = orderedProfiles.mapNotNull { profile ->
-                        data.subQueues().firstOrNull { it.id == profile.queueId }?.id
-                            ?: data.subQueues().firstOrNull { it.name == profile.queueName }?.id
-                    }.distinct()
+                    val subQueueIds = data.subQueues().map { it.id }.toHashSet()
+                    val queueIds = resolveProfileQueues(orderedProfiles, data, calendarStrings(s))
+                        .map { it.queueId }
+                        .filter { it in subQueueIds }
+                        .distinct()
                     val historyByQueue = queueIds.associateWith { loadAllHistoryForQueue(it) }
                         .filterValues { it.isNotEmpty() }
                     CalendarSyncManager.sync(app, prefs, data, historyByQueue)
-                }.getOrNull()
-            }
-            if (result == null) {
-                _calendarState.value = CalendarSyncUiState(
-                    syncing = false,
-                    lastSyncedAtMs = previous.lastSyncedAtMs,
-                    lastEventCount = previous.lastEventCount,
-                    calendarName = previous.calendarName,
-                    errorCode = "failed",
-                )
-                postMessage(s.raw(R.string.core_calendar_failed))
-            } else {
-                _calendarState.value = CalendarSyncUiState(
-                    syncing = false,
-                    lastSyncedAtMs = if (result.ok) System.currentTimeMillis() else previous.lastSyncedAtMs,
-                    lastEventCount = if (result.ok) result.totalEvents else previous.lastEventCount,
-                    calendarName = if (result.ok) result.calendarName else previous.calendarName,
-                    errorCode = result.errorCode,
-                )
-                if (result.ok) {
-                    postMessage(
-                        s.raw(
-                            R.string.core_calendar_synced,
-                            result.totalEvents,
-                            result.inserted,
-                            result.updated,
-                            result.deleted,
-                        ),
-                    )
-                } else {
-                    postMessage(s.raw(R.string.core_calendar_failed))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
                 }
+            }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { CalendarSyncStore.loadState(app) }.getOrNull()
+            }
+            if (loaded != null) {
+                _calendarState.value = loaded.copy(
+                    syncing = false,
+                    errorCode = if (result == null) (loaded.errorCode ?: "failed") else loaded.errorCode,
+                )
+            } else {
+                _calendarState.update { current ->
+                    current.copy(
+                        syncing = false,
+                        errorCode = if (result?.ok == true) null else (result?.errorCode ?: "failed"),
+                    )
+                }
+            }
+            if (result != null && result.ok) {
+                postMessage(
+                    s.raw(
+                        R.string.core_calendar_synced,
+                        result.totalEvents,
+                        result.inserted,
+                        result.updated,
+                        result.deleted,
+                    ),
+                )
+            } else {
+                postMessage(s.raw(R.string.core_calendar_failed))
             }
         }
     }

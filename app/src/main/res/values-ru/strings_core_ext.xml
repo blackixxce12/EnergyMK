@@ -41,7 +41,6 @@
     <string name="more_diag_title">Диагностика API</string>
     <string name="more_widgets_v11">Удерживайте пустое место на главном экране → «Виджеты» → Energy MK. При добавлении или долгом нажатии на виджет выберите адрес, цветовую схему и размер. В шторке быстрых настроек доступна плитка «Energy MK».</string>
     <string name="more_active_profile">Активный адрес: %1$s</string>
-    <string name="more_open">Открыть</string>
 
     <string name="core_msg_profile_saved">Адрес сохранён</string>
     <string name="core_msg_profile_deleted">Адрес удалён</string>

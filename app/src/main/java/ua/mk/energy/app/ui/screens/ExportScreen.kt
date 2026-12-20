@@ -3,10 +3,15 @@
 package ua.mk.energy.app.ui.screens
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,22 +39,32 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -67,11 +83,46 @@ import ua.mk.energy.app.ui.util.KyivTime
 private val exportDayTimeFmt = DateTimeFormatter.ofPattern("dd.MM, HH:mm", Locale.ROOT)
 private val exportDateTimeFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm", Locale.ROOT)
 
-private fun formatKyivDayTime(ms: Long): String =
+private fun formatKyivDayTime(ms: Long): String = try {
     exportDayTimeFmt.format(Instant.ofEpochMilli(ms).atZone(KyivTime.zone))
+} catch (_: Throwable) {
+    "—"
+}
 
-private fun formatKyivDateTime(ms: Long): String =
+private fun formatKyivDateTime(ms: Long): String = try {
     exportDateTimeFmt.format(Instant.ofEpochMilli(ms).atZone(KyivTime.zone))
+} catch (_: Throwable) {
+    "—"
+}
+
+private fun hasCalendarPermissions(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+private fun expOpenAppSettings(context: Context) {
+    try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = "package:${context.packageName}".toUri()
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Throwable) {
+        // No settings activity available; keep the hint visible.
+    }
+}
+
+private fun launchSafely(
+    onError: () -> Unit,
+    launch: () -> Unit,
+) {
+    try {
+        launch()
+    } catch (_: ActivityNotFoundException) {
+        onError()
+    } catch (_: SecurityException) {
+        onError()
+    }
+}
 
 private fun calendarErrorMessage(s: AppStrings, code: String?): String = when (code) {
     "permission" -> s.raw(R.string.exp_calendar_error_permission)
@@ -113,6 +164,16 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     val calendarPermissions = remember {
         arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
     }
+    var calendarPermissionGranted by remember { mutableStateOf(hasCalendarPermissions(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        calendarPermissionGranted = hasCalendarPermissions(context)
+    }
+    val launchFilePicker: (() -> Unit) -> Unit = { launch ->
+        launchSafely(
+            onError = { viewModel.postMessage(latestStrings.value.raw(R.string.exp_no_file_picker)) },
+            launch = launch,
+        )
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
@@ -120,6 +181,7 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             result[permission] == true ||
                 ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
         }
+        calendarPermissionGranted = granted
         if (granted) {
             viewModel.syncCalendar()
         } else {
@@ -127,13 +189,15 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
         }
     }
     val startCalendarSync: () -> Unit = {
-        val allGranted = calendarPermissions.all { permission ->
-            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-        }
+        val allGranted = hasCalendarPermissions(context)
+        calendarPermissionGranted = allGranted
         if (allGranted) {
             viewModel.syncCalendar()
         } else {
-            permissionLauncher.launch(calendarPermissions)
+            launchSafely(
+                onError = { viewModel.postMessage(latestStrings.value.raw(R.string.exp_calendar_permission_denied)) },
+                launch = { permissionLauncher.launch(calendarPermissions) },
+            )
         }
     }
 
@@ -165,6 +229,7 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                             text = s.raw(R.string.exp_title),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -216,7 +281,9 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        icsLauncher.launch(ExportManager.icsFileName(System.currentTimeMillis()))
+                        launchFilePicker {
+                            icsLauncher.launch(ExportManager.icsFileName(System.currentTimeMillis()))
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -234,33 +301,74 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.height(10.dp))
                 val errorCode = calendarState.errorCode?.takeIf { it.isNotBlank() }
-                when {
-                    calendarState.syncing -> Text(
-                        text = s.raw(R.string.exp_calendar_syncing),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    errorCode != null -> Text(
-                        text = calendarErrorMessage(s, errorCode),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    calendarState.lastSyncedAtMs > 0L -> Text(
-                        text = s.raw(
-                            R.string.exp_calendar_synced,
-                            calendarState.lastEventCount,
-                            calendarState.calendarName.ifBlank { s.noDataDash },
-                            formatKyivDayTime(calendarState.lastSyncedAtMs),
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Medium,
-                        color = LocalEnergyStatusColors.current.on,
-                    )
-                    else -> Text(
-                        text = s.raw(R.string.exp_calendar_not_synced),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val effectiveErrorCode = if (errorCode == "permission" && calendarPermissionGranted) null else errorCode
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    when {
+                        calendarState.syncing -> Text(
+                            text = s.raw(R.string.exp_calendar_syncing),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        effectiveErrorCode != null -> Text(
+                            text = calendarErrorMessage(s, effectiveErrorCode),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        calendarState.lastSyncedAtMs > 0L -> {
+                            val calName = calendarState.calendarName.ifBlank { s.noDataDash }
+                            val syncedAt = formatKyivDayTime(calendarState.lastSyncedAtMs)
+                            val statusColors = LocalEnergyStatusColors.current
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = statusColors.onContainer,
+                                contentColor = statusColors.onOnContainer,
+                                border = BorderStroke(1.dp, statusColors.on.copy(alpha = 0.45f)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    MsIcon(
+                                        R.drawable.ic_ms_check_circle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = statusColors.on,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = s.rawQuantity(
+                                            R.plurals.exp_calendar_synced,
+                                            calendarState.lastEventCount,
+                                            calendarState.lastEventCount,
+                                            calName,
+                                            syncedAt,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Medium,
+                                        color = statusColors.onOnContainer,
+                                    )
+                                }
+                            }
+                        }
+                        else -> Text(
+                            text = s.raw(R.string.exp_calendar_not_synced),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!calendarPermissionGranted) {
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { expOpenAppSettings(context) },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    ) {
+                        Text(s.raw(R.string.exp_open_settings))
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -282,10 +390,14 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 )
                 Spacer(Modifier.height(12.dp))
                 val exportCsv: () -> Unit = {
-                    csvLauncher.launch(ExportManager.csvFileName(System.currentTimeMillis()))
+                    launchFilePicker {
+                        csvLauncher.launch(ExportManager.csvFileName(System.currentTimeMillis()))
+                    }
                 }
                 val exportJson: () -> Unit = {
-                    jsonLauncher.launch(ExportManager.jsonFileName(System.currentTimeMillis()))
+                    launchFilePicker {
+                        jsonLauncher.launch(ExportManager.jsonFileName(System.currentTimeMillis()))
+                    }
                 }
                 if (largeFont) {
                     Column(
@@ -310,13 +422,15 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ExportTextOutlinedButton(
+                        ExportOutlinedAction(
                             onClick = exportCsv,
+                            icon = R.drawable.ic_ms_list_alt,
                             label = s.raw(R.string.exp_csv_button),
                             modifier = Modifier.weight(1f),
                         )
-                        ExportTextOutlinedButton(
+                        ExportOutlinedAction(
                             onClick = exportJson,
+                            icon = R.drawable.ic_ms_cloud_done,
                             label = s.raw(R.string.exp_json_button),
                             modifier = Modifier.weight(1f),
                         )
@@ -337,7 +451,9 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(12.dp))
                 FilledTonalButton(
                     onClick = {
-                        backupCreateLauncher.launch(ExportManager.backupFileName(System.currentTimeMillis()))
+                        launchFilePicker {
+                            backupCreateLauncher.launch(ExportManager.backupFileName(System.currentTimeMillis()))
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -356,7 +472,11 @@ fun ExportScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { backupOpenLauncher.launch(arrayOf("application/json", "*/*")) },
+                    onClick = {
+                        launchFilePicker {
+                            backupOpenLauncher.launch(arrayOf("application/json", "*/*"))
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     MsIcon(
@@ -422,7 +542,11 @@ private fun ExportCardHeader(
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = description,
@@ -440,28 +564,13 @@ private fun ExportOutlinedAction(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedButton(onClick = onClick, modifier = modifier) {
-        MsIcon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-        )
-    }
-}
-
-@Composable
-private fun ExportTextOutlinedButton(
-    onClick: () -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-) {
     OutlinedButton(
         onClick = onClick,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     ) {
+        MsIcon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = label,
             textAlign = TextAlign.Center,
@@ -505,7 +614,12 @@ private fun RestoreBackupDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(s.raw(R.string.exp_restore_confirm)) }
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = s.raw(R.string.exp_restore_confirm),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(s.actionCancel) }
@@ -515,26 +629,47 @@ private fun RestoreBackupDialog(
 
 @Composable
 private fun BackupSummaryRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.45f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(0.55f),
-        )
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
+    if (largeFont) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(0.45f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(0.55f),
+            )
+        }
     }
 }

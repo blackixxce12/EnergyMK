@@ -22,9 +22,9 @@
     <string name="prof_header_title">Мои адреса</string>
     <string name="prof_header_text">Один адрес всегда активен — переключайтесь одним касанием. Статус всех объектов виден одновременно, а каждый адрес имеет свой цвет и правила уведомлений.</string>
     <string name="prof_add_address">Добавить адрес</string>
-    <string name="prof_limit_reached">Сохранено максимальное количество адресов (%1$d). Удалите одну, чтобы добавить новую.</string>
-    <string name="prof_active_badge">Активна</string>
-    <string name="prof_tap_to_activate">Нажмите, чтобы сделать активной</string>
+    <string name="prof_limit_reached">Сохранено максимальное количество адресов (%1$d). Удалите один, чтобы добавить новый.</string>
+    <string name="prof_active_badge">Активен</string>
+    <string name="prof_tap_to_activate">Нажмите, чтобы сделать активным</string>
 
     <!-- Live status of a saved address -->
     <string name="prof_status_now_slot">Сейчас · слот %1$s</string>
@@ -68,7 +68,7 @@
     <string name="prof_editor_queue_required">Выберите очередь ГПВ, чтобы сохранить адрес.</string>
     <string name="prof_editor_section_color">Цвет адреса</string>
     <string name="prof_editor_color_a11y">Цвет: %1$s</string>
-    <string name="prof_editor_make_active">Сделать активной</string>
+    <string name="prof_editor_make_active">Сделать активным</string>
     <string name="prof_editor_make_active_subtitle">Сразу показывать график этого адреса</string>
     <string name="prof_editor_find_by_address">Найти по адресу</string>
 

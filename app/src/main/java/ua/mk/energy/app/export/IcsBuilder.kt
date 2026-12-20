@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import ua.mk.energy.app.R
@@ -128,8 +129,10 @@ data class ResolvedProfileQueue(
 )
 
 /**
- * Resolves each profile to its queue: direct lookup by `queueId` first, then
- * fallback by `queueName` among sub-queues (and then all queues).
+ * Resolves each profile to its sub-queue: direct lookup by `queueId` among
+ * sub-queues first, then fallback by `queueName` among sub-queues. Profiles
+ * that only match a non-sub queue are skipped so aggregate/group queues are
+ * never exported as outage schedules.
  *
  * Profiles are processed in the given order; the first profile per resolved
  * `queueId` (and the first occurrence of each profile id) wins, so callers
@@ -143,13 +146,18 @@ fun resolveProfileQueues(
     val result = ArrayList<ResolvedProfileQueue>()
     val seenProfileIds = HashSet<String>()
     val seenQueueIds = HashSet<Long>()
+    val subQueues = data.subQueues()
     for (raw in profiles) {
         val profile = raw.sanitized()
         if (!seenProfileIds.add(profile.id)) continue
-        val direct = data.queueById(profile.queueId)
-        val fallback = data.subQueues().firstOrNull { it.name == profile.queueName }
-            ?: data.queues.firstOrNull { it.name == profile.queueName }
+        val direct = subQueues.firstOrNull { it.id == profile.queueId }
+        val fallback = subQueues.firstOrNull { it.name == profile.queueName }
         val resolved = direct ?: fallback
+        if (resolved == null &&
+            (data.queueById(profile.queueId) != null || data.queues.any { it.name == profile.queueName })
+        ) {
+            continue
+        }
         val queueId = resolved?.id ?: profile.queueId
         if (!seenQueueIds.add(queueId)) continue
         val queueName = resolved?.name?.trim()?.takeIf { it.isNotEmpty() }
@@ -191,15 +199,45 @@ data class CalendarEvent(
     val availability: String,
     /** `"outage"`, `"restore"` or `"change"`. */
     val kind: String,
+    /** Exact UTC epoch start/end when known (e.g. instant-based `change` events across DST). */
+    val startInstantMs: Long? = null,
+    val endInstantMs: Long? = null,
 )
 
-/** Builds a stable, ASCII-only UID from an event key. */
+private const val MAX_UID_CLEANED_LENGTH = 180
+private val ISO_DATE_TOKEN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+private fun isUidSafeChar(ch: Char): Boolean =
+    (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '.' || ch == '_'
+
+private fun isSimpleReadableKey(key: String): Boolean {
+    if (key.isEmpty()) return false
+    val parts = key.split('|')
+    val dateIndex = when {
+        parts.size == 5 && parts[0] == KIND_OUTAGE -> 2
+        parts.size == 4 && parts[0] == KIND_RESTORE -> 2
+        parts.size == 5 && parts[0] == KIND_CHANGE -> 3
+        else -> -1
+    }
+    for (index in parts.indices) {
+        val part = parts[index]
+        if (part.isEmpty()) return false
+        if (index == dateIndex && ISO_DATE_TOKEN.matches(part)) continue
+        if (!part.all(::isUidSafeChar)) return false
+    }
+    return true
+}
+
+/**
+ * Builds a stable, ASCII-only UID from an event key. Keeps the readable format
+ * for canonical ASCII keys and appends a SHA-256 suffix whenever [key] contains
+ * non-safe characters, consecutive/edge separators, or exceeds the length cap.
+ */
 fun eventUid(key: String): String {
     val sb = StringBuilder(key.length)
     var lastDash = false
     for (ch in key) {
-        val keep = (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '.' || ch == '_'
-        if (keep) {
+        if (isUidSafeChar(ch)) {
             sb.append(ch)
             lastDash = false
         } else if (!lastDash) {
@@ -207,7 +245,14 @@ fun eventUid(key: String): String {
             lastDash = true
         }
     }
-    val cleaned = sb.toString().trim('-').ifEmpty { "event" }
+    val rawCleaned = sb.toString().trim('-').ifEmpty { "event" }
+    val needsHash = !isSimpleReadableKey(key) || rawCleaned.length > MAX_UID_CLEANED_LENGTH
+    val cleaned = if (needsHash) {
+        val base = rawCleaned.take(MAX_UID_CLEANED_LENGTH).trimEnd('-').ifEmpty { "event" }
+        "$base-${sha256Hex(key).take(12)}"
+    } else {
+        rawCleaned
+    }
     return "energymk-$cleaned@energymk.local"
 }
 
@@ -249,12 +294,13 @@ object CalendarEventBuilder {
         val events = LinkedHashMap<String, CalendarEvent>()
         val targets = resolveProfileQueues(profiles, data, strings)
         val publishedDays = data.days.filter { it.hasSchedule }.sortedBy { it.date }
+        val publishedByDate = publishedDays.associateBy { it.date }
 
         for (target in targets) {
             val versionsByDate = historyByQueue[target.queueId].orEmpty()
                 .groupBy { it.date }
                 .mapValues { (_, list) ->
-                    list.sortedWith(compareBy<ScheduleVersion> { it.capturedAtMs }.thenBy { it.id })
+                    list.sortedBy { it.id }
                 }
 
             for (day in publishedDays) {
@@ -275,11 +321,15 @@ object CalendarEventBuilder {
 
                     val outageKey = outageEventKey(target.profileId, day.date, startSlot, endSlot)
                     if (outageKey !in events) {
-                        val start = dayStart.plusMinutes(startSlot * Statuses.SLOT_MINUTES.toLong())
-                        val end = dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong())
-                        // Skip runs whose Kyiv wall-clock interval collapses to zero
+                        val startZdt = resolveKyivSlotBoundary(
+                            dayStart.plusMinutes(startSlot * Statuses.SLOT_MINUTES.toLong()),
+                        )
+                        val endZdt = resolveKyivSlotBoundary(
+                            dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong()),
+                        )
+                        // Skip runs whose resolved Kyiv interval collapses to zero
                         // length across the spring-forward DST gap (e.g. 03:00–04:00).
-                        if (hasPositiveKyivDuration(start, end)) {
+                        if (endZdt.toInstant().isAfter(startZdt.toInstant())) {
                             events[outageKey] = CalendarEvent(
                                 key = outageKey,
                                 uid = eventUid(outageKey),
@@ -293,8 +343,8 @@ object CalendarEventBuilder {
                                     strings.outageDescription,
                                     windowStart, windowEnd, target.queueName, target.displayName,
                                 ),
-                                startLocalDateTime = start,
-                                endLocalDateTime = end,
+                                startLocalDateTime = startZdt.toLocalDateTime(),
+                                endLocalDateTime = endZdt.toLocalDateTime(),
                                 sequence = sequence,
                                 lastModifiedMs = lastModifiedMs,
                                 availability = AVAILABILITY_BUSY,
@@ -303,11 +353,18 @@ object CalendarEventBuilder {
                         }
                     }
 
+                    val continuesOffNextDay = endSlot == Statuses.SLOT_COUNT &&
+                        publishedByDate[localDate.plusDays(1).toString()]
+                            ?.statusesFor(target.queueId)
+                            ?.getOrNull(0)
+                            ?.let { statusCategory(it) == StatusCategory.OFF } == true
                     val restoreKey = restoreEventKey(target.profileId, day.date, endSlot)
-                    if (restoreKey !in events) {
-                        val start = dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong())
-                        val end = start.plusMinutes(RESTORE_DURATION_MINUTES)
-                        if (hasPositiveKyivDuration(start, end)) {
+                    if (!continuesOffNextDay && restoreKey !in events) {
+                        val startZdt = resolveKyivSlotBoundary(
+                            dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong()),
+                        )
+                        val endZdt = startZdt.plusMinutes(RESTORE_DURATION_MINUTES)
+                        if (endZdt.toInstant().isAfter(startZdt.toInstant())) {
                             events[restoreKey] = CalendarEvent(
                                 key = restoreKey,
                                 uid = eventUid(restoreKey),
@@ -321,8 +378,8 @@ object CalendarEventBuilder {
                                     strings.restoreDescription,
                                     windowStart, windowEnd, target.queueName, target.displayName,
                                 ),
-                                startLocalDateTime = start,
-                                endLocalDateTime = end,
+                                startLocalDateTime = startZdt.toLocalDateTime(),
+                                endLocalDateTime = endZdt.toLocalDateTime(),
                                 sequence = sequence,
                                 lastModifiedMs = lastModifiedMs,
                                 availability = AVAILABILITY_FREE,
@@ -343,7 +400,8 @@ object CalendarEventBuilder {
                     if (!diff.hasChanges) continue
                     val key = changeEventKey(target.profileId, current.queueId, current.date, current.id)
                     if (key in events) continue
-                    val start = epochMsToKyivLocal(current.capturedAtMs)
+                    val startInstantMs = current.capturedAtMs
+                    val endInstantMs = startInstantMs + CHANGE_DURATION_MINUTES * 60_000L
                     events[key] = CalendarEvent(
                         key = key,
                         uid = eventUid(key),
@@ -354,12 +412,14 @@ object CalendarEventBuilder {
                         date = current.date,
                         title = "${strings.changePrefix}: ${target.displayName} (${target.queueName})",
                         description = formatDiffDescription(diff, strings, DEFAULT_CHANGE_DESCRIPTION_LINES),
-                        startLocalDateTime = start,
-                        endLocalDateTime = start.plusMinutes(CHANGE_DURATION_MINUTES),
+                        startLocalDateTime = epochMsToKyivLocal(startInstantMs),
+                        endLocalDateTime = epochMsToKyivLocal(endInstantMs),
                         sequence = index,
                         lastModifiedMs = current.capturedAtMs,
                         availability = AVAILABILITY_FREE,
                         kind = KIND_CHANGE,
+                        startInstantMs = startInstantMs,
+                        endInstantMs = endInstantMs,
                     )
                 }
             }
@@ -372,15 +432,20 @@ object CalendarEventBuilder {
 }
 
 /**
- * True when the Kyiv wall-clock interval `[start, end)` maps to a positive real
- * duration. Resolving both endpoints directly in Europe/Kyiv (with the legacy
- * Europe/Kiev fallback) makes nonexistent spring-forward gap times collapse to
- * zero length, so callers can skip such calendar events.
+ * Resolves a nominal Kyiv slot boundary wall-clock time to a valid
+ * [ZonedDateTime]. On spring-forward DST gap times (e.g. 03:00–03:59, which
+ * have no valid offset), snaps to the transition instant (04:00 EEST) instead
+ * of shifting forward by the gap length (which would turn 03:30 into 04:30).
  */
-private fun hasPositiveKyivDuration(start: LocalDateTime, end: LocalDateTime): Boolean {
-    val endInstant = end.atZone(KYIV_CALENDAR_ZONE).toInstant()
-    val startInstant = start.atZone(KYIV_CALENDAR_ZONE).toInstant()
-    return endInstant.isAfter(startInstant)
+private fun resolveKyivSlotBoundary(ldt: LocalDateTime): ZonedDateTime {
+    val rules = KYIV_CALENDAR_ZONE.rules
+    if (rules.getValidOffsets(ldt).isEmpty()) {
+        val transition = rules.getTransition(ldt)
+        if (transition != null) {
+            return transition.instant.atZone(KYIV_CALENDAR_ZONE)
+        }
+    }
+    return ldt.atZone(KYIV_CALENDAR_ZONE)
 }
 
 /** Maximal runs `[start..endInclusive]` of confirmed OFF slots within one day. */
@@ -521,7 +586,11 @@ object IcsBuilder {
         val lines = ArrayList<String>()
         lines += "BEGIN:VCALENDAR"
         lines += "VERSION:2.0"
-        lines += "PRODID:-//Energy MK//Outage Calendar ${input.appVersion}//EN"
+        val safeVersion = input.appVersion
+            .filter { ch -> ch.code >= 0x20 && ch.code != 0x7F }
+            .trim()
+        val versionSuffix = if (safeVersion.isEmpty()) "" else " $safeVersion"
+        lines += "PRODID:-//Energy MK//Outage Calendar$versionSuffix//EN"
         lines += "CALSCALE:GREGORIAN"
         lines += "METHOD:PUBLISH"
         lines += "X-WR-CALNAME:${escapeIcsText(input.strings.calendarName)}"
@@ -535,8 +604,13 @@ object IcsBuilder {
             lines += "DTSTAMP:$dtstamp"
             lines += "LAST-MODIFIED:${utcStampFormat.format(Instant.ofEpochMilli(event.lastModifiedMs))}"
             lines += "SEQUENCE:${event.sequence}"
-            lines += "DTSTART;TZID=$CALENDAR_TIMEZONE:${localStampFormat.format(event.startLocalDateTime)}"
-            lines += "DTEND;TZID=$CALENDAR_TIMEZONE:${localStampFormat.format(event.endLocalDateTime)}"
+            if (event.startInstantMs != null && event.endInstantMs != null) {
+                lines += "DTSTART:${utcStampFormat.format(Instant.ofEpochMilli(event.startInstantMs))}"
+                lines += "DTEND:${utcStampFormat.format(Instant.ofEpochMilli(event.endInstantMs))}"
+            } else {
+                lines += "DTSTART;TZID=$CALENDAR_TIMEZONE:${localStampFormat.format(event.startLocalDateTime)}"
+                lines += "DTEND;TZID=$CALENDAR_TIMEZONE:${localStampFormat.format(event.endLocalDateTime)}"
+            }
             lines += "SUMMARY:${escapeIcsText(event.title)}"
             lines += "DESCRIPTION:${escapeIcsText(event.description)}"
             lines += "TRANSP:${if (event.availability == AVAILABILITY_BUSY) "OPAQUE" else "TRANSPARENT"}"
@@ -591,7 +665,7 @@ object IcsBuilder {
             val codePoint = line.codePointAt(index)
             val chunk = String(Character.toChars(codePoint))
             val size = chunk.toByteArray(Charsets.UTF_8).size
-            if (used + size > currentLimit) {
+            if (used > 0 && used + size > currentLimit) {
                 sb.append(CRLF).append(' ')
                 used = 0
                 currentLimit = maxOctets - 1 // leading space counts as one octet
@@ -621,11 +695,16 @@ object IcsBuilder {
                 }
                 ';' -> sb.append("\\;")
                 ',' -> sb.append("\\,")
-                else -> sb.append(ch)
+                else -> if (!isForbiddenIcsControl(ch)) sb.append(ch)
             }
             index++
         }
         return sb.toString()
+    }
+
+    private fun isForbiddenIcsControl(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x00..0x08 || code == 0x0B || code == 0x0C || code in 0x0E..0x1F || code == 0x7F
     }
 }
 

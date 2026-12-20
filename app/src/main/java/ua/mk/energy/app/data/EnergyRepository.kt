@@ -6,6 +6,7 @@ import ua.mk.energy.app.core.AppJson
 import ua.mk.energy.app.core.CompareEnvelope
 import ua.mk.energy.app.core.Envelope
 import ua.mk.energy.app.core.RustBridge
+import ua.mk.energy.app.core.truncateUtf16Safe
 import kotlinx.serialization.encodeToString
 
 /**
@@ -33,7 +34,7 @@ class EnergyRepository(private val cacheDir: String) {
                 RustBridge.nativeCompare(cacheDir, idsJson, dateKey, nowMs),
             )
         } catch (t: Throwable) {
-            CompareEnvelope(ok = false, error = t.message ?: "internal", errorCode = "internal")
+            CompareEnvelope(ok = false, error = sanitizeError(t), errorCode = "internal")
         }
     }
 
@@ -44,7 +45,7 @@ class EnergyRepository(private val cacheDir: String) {
                 RustBridge.nativeAddrOptions(cacheDir, level, parentId),
             )
         } catch (t: Throwable) {
-            AddrOptionsEnvelope(ok = false, error = t.message ?: "internal", errorCode = "internal")
+            AddrOptionsEnvelope(ok = false, error = sanitizeError(t), errorCode = "internal")
         }
     }
 
@@ -55,14 +56,14 @@ class EnergyRepository(private val cacheDir: String) {
                 RustBridge.nativeAddrResolve(cacheDir, domId),
             )
         } catch (t: Throwable) {
-            AddrResolveEnvelope(ok = false, error = t.message ?: "internal", errorCode = "internal")
+            AddrResolveEnvelope(ok = false, error = sanitizeError(t), errorCode = "internal")
         }
     }
 
     fun version(): String = try {
         RustBridge.nativeVersion()
     } catch (_: Throwable) {
-        "1.1.0"
+        "unknown"
     }
 
     private inline fun guardedEnvelope(operation: String, block: () -> Envelope): Envelope {
@@ -74,9 +75,23 @@ class EnergyRepository(private val cacheDir: String) {
                 data = null,
                 transport = "none",
                 fromCache = false,
-                error = "$operation: ${t.message ?: t.javaClass.simpleName}",
+                error = truncateUtf16Safe("$operation: ${sanitizeError(t)}", MAX_ERROR_LENGTH),
                 errorCode = "internal",
             )
         }
+    }
+
+    private fun sanitizeError(t: Throwable): String {
+        if (t is UnsatisfiedLinkError) return "native_library_unavailable"
+        val raw = t.message?.takeIf { it.isNotBlank() }
+            ?: t.javaClass.simpleName.ifBlank { "internal" }
+        val cleaned = raw.replace(ABSOLUTE_PATH_REGEX, "<path>").trim().ifBlank { "internal" }
+        return truncateUtf16Safe(cleaned, MAX_ERROR_LENGTH)
+    }
+
+    private companion object {
+        const val MAX_ERROR_LENGTH = 240
+        val ABSOLUTE_PATH_REGEX =
+            Regex("""(?:^|(?<=[\s"'(:=]))/(?:[A-Za-z0-9._~+@=-]+/)+[A-Za-z0-9._~+@=-]*""")
     }
 }

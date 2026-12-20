@@ -3,6 +3,7 @@
 package ua.mk.energy.app.ui.screens
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +21,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -42,11 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneOffset
@@ -129,6 +134,7 @@ fun NotificationHistoryScreen(viewModel: EnergyViewModel, modifier: Modifier = M
                     Text(
                         text = s.raw(R.string.nhist_filter_empty_title),
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -153,7 +159,12 @@ fun NotificationHistoryScreen(viewModel: EnergyViewModel, modifier: Modifier = M
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text(s.raw(R.string.nhist_clear_title)) },
-            text = { Text(s.raw(R.string.nhist_clear_text)) },
+            text = {
+                Text(
+                    text = s.raw(R.string.nhist_clear_text),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -184,6 +195,7 @@ private fun HistorySummaryCard(
     onClear: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
     EnergyCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -202,7 +214,11 @@ private fun HistorySummaryCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(s.raw(R.string.nhist_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    s.raw(R.string.nhist_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     s.raw(R.string.nhist_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -211,25 +227,48 @@ private fun HistorySummaryCard(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HistoryStatTile(
-                count = total,
-                label = s.raw(R.string.nhist_stat_total),
-                modifier = Modifier.weight(1f),
-            )
-            HistoryStatTile(
-                count = posted,
-                label = s.raw(R.string.nhist_stat_posted),
-                modifier = Modifier.weight(1f),
-            )
-            HistoryStatTile(
-                count = missed,
-                label = s.raw(R.string.nhist_stat_missed),
-                modifier = Modifier.weight(1f),
-            )
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HistoryStatTile(
+                    count = total,
+                    label = s.raw(R.string.nhist_stat_total),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                HistoryStatTile(
+                    count = posted,
+                    label = s.raw(R.string.nhist_stat_posted),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                HistoryStatTile(
+                    count = missed,
+                    label = s.raw(R.string.nhist_stat_missed),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HistoryStatTile(
+                    count = total,
+                    label = s.raw(R.string.nhist_stat_total),
+                    modifier = Modifier.weight(1f),
+                )
+                HistoryStatTile(
+                    count = posted,
+                    label = s.raw(R.string.nhist_stat_posted),
+                    modifier = Modifier.weight(1f),
+                )
+                HistoryStatTile(
+                    count = missed,
+                    label = s.raw(R.string.nhist_stat_missed),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         val filters = listOf(
@@ -292,7 +331,7 @@ private fun HistorySummaryCard(
 @Composable
 private fun HistoryStatTile(count: Int, label: String, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -346,6 +385,7 @@ private fun HistoryEmptyCard(onTest: () -> Unit) {
                 text = s.raw(R.string.nhist_empty_title),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -565,23 +605,30 @@ private fun NotificationRecordCard(record: NotificationRecord) {
 private fun RecordBody(body: String, recordId: String) {
     val s = LocalAppStrings.current
     var expanded by remember(recordId) { mutableStateOf(false) }
-    val expandable = body.length > 180 || body.count { it == '\n' } >= 4
-    Text(
-        text = body,
-        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = if (expanded) Int.MAX_VALUE else 4,
-        overflow = TextOverflow.Ellipsis,
-    )
-    if (expandable) {
-        TextButton(
-            onClick = { expanded = !expanded },
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = s.raw(if (expanded) R.string.nhist_show_less else R.string.nhist_show_more),
-                style = MaterialTheme.typography.labelLarge,
-            )
+    var hasOverflow by remember(recordId, body) { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (!expanded) {
+                    hasOverflow = result.hasVisualOverflow
+                }
+            },
+        )
+        if (hasOverflow || expanded) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = s.raw(if (expanded) R.string.nhist_show_less else R.string.nhist_show_more),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
     }
 }

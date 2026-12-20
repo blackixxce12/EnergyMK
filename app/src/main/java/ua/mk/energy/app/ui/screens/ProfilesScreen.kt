@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,8 +61,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +91,7 @@ import ua.mk.energy.app.ui.AppTab
 import ua.mk.energy.app.ui.EnergyViewModel
 import ua.mk.energy.app.ui.components.EnergyCard
 import ua.mk.energy.app.ui.components.MsIcon
+import ua.mk.energy.app.ui.components.NoticeBanner
 import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.components.ProfileNotificationRulesEditor
 import ua.mk.energy.app.ui.components.QueueBadge
@@ -257,6 +265,7 @@ private fun ProfilesIntroCard(
                 Text(
                     text = s.raw(R.string.prof_header_title),
                     style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -317,9 +326,9 @@ private fun ProfileCard(
         shape = MaterialTheme.shapes.large,
     )
     EnergyCard(
-        modifier = if (isActive) activeBorder else Modifier,
+        modifier = (if (isActive) activeBorder else Modifier).semantics { selected = isActive },
         containerColor = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+            MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
@@ -590,14 +599,16 @@ private fun ProfileLiveStatus(
                     modifier = modifier,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         StatusBadge(code = code, short = true, iconSize = 14.dp)
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = s.raw(R.string.prof_status_now_slot, slotRange),
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
                         )
                     }
                     Text(
@@ -731,6 +742,7 @@ private fun ProfileEditorSheet(
             Text(
                 text = s.raw(if (isNew) R.string.prof_editor_title_new else R.string.prof_editor_title_edit),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(12.dp))
 
@@ -762,6 +774,7 @@ private fun ProfileEditorSheet(
                 text = s.raw(R.string.prof_editor_section_queue),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(4.dp))
             if (subQueues.isEmpty()) {
@@ -817,6 +830,7 @@ private fun ProfileEditorSheet(
                     text = s.raw(R.string.prof_editor_queue_required),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
 
@@ -825,9 +839,11 @@ private fun ProfileEditorSheet(
                 text = s.raw(R.string.prof_editor_section_color),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(4.dp))
             FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -880,7 +896,14 @@ private fun ProfileEditorSheet(
             if (canChooseActive) {
                 Spacer(Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = makeActive,
+                            onValueChange = { makeActive = it },
+                            role = Role.Switch,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -898,7 +921,7 @@ private fun ProfileEditorSheet(
                     Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = makeActive,
-                        onCheckedChange = { makeActive = it },
+                        onCheckedChange = null,
                     )
                 }
             }
@@ -978,13 +1001,15 @@ private fun ProfileRulesSheet(
             Text(
                 text = s.raw(R.string.prof_rules_sheet_title, profileDisplayName(profile, s)),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             if (!masterNotificationsEnabled) {
                 Spacer(Modifier.height(8.dp))
-                Text(
+                NoticeBanner(
                     text = s.raw(R.string.prof_rules_master_off),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    icon = R.drawable.ic_ms_warning,
                 )
             }
             Spacer(Modifier.height(14.dp))

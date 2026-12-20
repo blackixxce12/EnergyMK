@@ -3,11 +3,13 @@ package ua.mk.energy.app.work
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Reconciles background scheduling after boot, app update/replacement, a
@@ -22,25 +24,35 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         if (action !in HANDLED_ACTIONS) return
         val pendingResult = goAsync()
+        val finished = AtomicBoolean(false)
         val appContext = context.applicationContext ?: context
+        val forceRebaseBoundary = action == Intent.ACTION_TIME_CHANGED
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                BackgroundWork.syncModeBlocking(appContext)
+                withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                    BackgroundWork.syncModeBlocking(
+                        appContext,
+                        forceRebaseBoundary = forceRebaseBoundary,
+                    )
+                }
             } catch (_: CancellationException) {
                 // Receiver scope is never cancelled externally; ignore defensively.
             } catch (_: Throwable) {
                 // Reconciliation is best effort.
             } finally {
-                try {
-                    pendingResult.finish()
-                } catch (_: Throwable) {
-                    // Already finished.
+                if (finished.compareAndSet(false, true)) {
+                    try {
+                        pendingResult.finish()
+                    } catch (_: Throwable) {
+                        // Already finished.
+                    }
                 }
             }
         }
     }
 
     companion object {
+        private const val SYNC_TIMEOUT_MS = 8_000L
         private const val ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED =
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
 

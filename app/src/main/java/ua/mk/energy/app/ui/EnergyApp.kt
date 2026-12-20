@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,28 +17,37 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -49,17 +57,27 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -214,9 +232,16 @@ fun EnergyApp(viewModel: EnergyViewModel) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
         if (useRail) {
+            val railTabs = remember(s) { tabSpecs(s) }
+            val startInsets = WindowInsets.systemBars
+                .union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Start)
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    windowInsets = NavigationRailDefaults.windowInsets.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Start),
+                    ),
                     header = {
                         Surface(
                             shape = CircleShape,
@@ -234,24 +259,42 @@ fun EnergyApp(viewModel: EnergyViewModel) {
                         }
                     },
                 ) {
-                    tabSpecs(s).forEach { spec ->
-                        val selected = spec.tab == selectedTab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { viewModel.selectTab(spec.tab) },
-                            icon = {
-                                MsIcon(
-                                    if (selected) spec.iconSelected else spec.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            },
-                            label = { Text(spec.label, maxLines = 1) },
-                            alwaysShowLabel = true,
-                        )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        railTabs.forEach { spec ->
+                            val selected = spec.tab == selectedTab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(spec.tab) },
+                                icon = {
+                                    MsIcon(
+                                        if (selected) spec.iconSelected else spec.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        spec.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                alwaysShowLabel = true,
+                            )
+                        }
                     }
                 }
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .consumeWindowInsets(startInsets),
+                ) {
                     AppScaffold(
                         viewModel = viewModel,
                         selectedTab = selectedTab,
@@ -306,14 +349,46 @@ private fun AppScaffold(
     // Preserves scroll position and rememberSaveable state of each tab when
     // Crossfade removes it from composition.
     val tabStateHolder = rememberSaveableStateHolder()
+    var previousSubScreens by remember { mutableStateOf(subScreens) }
+    LaunchedEffect(subScreens) {
+        val currentSet = subScreens.toSet()
+        previousSubScreens.forEach { removed ->
+            if (removed !in currentSet) {
+                tabStateHolder.removeState("sub-${removed.name}")
+            }
+        }
+        previousSubScreens = subScreens
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .then(
+                        if (showBottomBar) {
+                            Modifier
+                        } else {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.navigationBars.union(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.End),
+                                ),
+                            )
+                        },
+                    )
+                    .imePadding(),
+            )
+        },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     if (currentSub != null) {
                         IconButton(onClick = { viewModel.closeSubScreen() }) {
@@ -336,7 +411,13 @@ private fun AppScaffold(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
                 actions = {
@@ -344,6 +425,11 @@ private fun AppScaffold(
                         IconButton(
                             onClick = { viewModel.refresh(true) },
                             enabled = !dataState.refreshing,
+                            modifier = if (dataState.refreshing) {
+                                Modifier.semantics { contentDescription = s.actionLoading }
+                            } else {
+                                Modifier
+                            },
                         ) {
                             if (dataState.refreshing) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -363,7 +449,7 @@ private fun AppScaffold(
             if (showBottomBar) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     tabs.forEach { spec ->
-                        val selected = spec.tab == selectedTab && currentSub == null
+                        val selected = spec.tab == selectedTab
                         NavigationBarItem(
                             selected = selected,
                             onClick = { viewModel.selectTab(spec.tab) },
@@ -374,7 +460,14 @@ private fun AppScaffold(
                                     modifier = Modifier.size(24.dp),
                                 )
                             },
-                            label = { Text(spec.label, maxLines = 1) },
+                            label = {
+                                Text(
+                                    spec.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             alwaysShowLabel = true,
                         )
                     }
@@ -386,59 +479,81 @@ private fun AppScaffold(
             .fillMaxSize()
             .padding(innerPadding)
             .consumeWindowInsets(innerPadding)
-            .then(if (showBottomBar) Modifier else Modifier.navigationBarsPadding())
-        Column(modifier = contentModifier) {
-            val data = dataState.data
-            if (currentSub == null && data != null) {
-                FreshnessStrip(
-                    data = data,
-                    dataState = dataState,
-                    selectedQueueId = selectedQueueId,
-                    selectedQueueName = selectedQueueName,
-                    nowMs = nowMs,
-                    onClick = { viewModel.openSubScreen(AppSubScreen.DIAGNOSTICS) },
-                )
-            }
-            val error = dataState.error
-            if (error != null) {
-                ErrorBanner(
-                    title = s.errorRefreshTitle,
-                    message = if (dataState.data != null) s.errorShowingSaved(error) else error,
-                    isRetrying = dataState.refreshing,
-                    onRetry = { viewModel.refresh(true) },
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                )
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                if (currentSub != null) {
-                    tabStateHolder.SaveableStateProvider("sub-${currentSub.name}") {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when (currentSub) {
-                                AppSubScreen.PROFILES -> ProfilesScreen(viewModel)
-                                AppSubScreen.ADDRESS_SEARCH -> AddressScreen(viewModel)
-                                AppSubScreen.NOTIFICATION_SETTINGS -> NotificationSettingsScreen(viewModel)
-                                AppSubScreen.NOTIFICATION_HISTORY -> NotificationHistoryScreen(viewModel)
-                                AppSubScreen.EXPORT_BACKUP -> ExportScreen(viewModel)
-                                AppSubScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
-                                AppSubScreen.BACKGROUND_MODE -> BackgroundSettingsScreen(viewModel)
+            .then(
+                if (showBottomBar) {
+                    Modifier
+                } else {
+                    Modifier.windowInsetsPadding(
+                        WindowInsets.navigationBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.End),
+                        ),
+                    )
+                },
+            )
+        val horizontalPad = if (showBottomBar) 16.dp else 24.dp
+        Column(
+            modifier = contentModifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(max = 840.dp)
+                    .fillMaxWidth(),
+            ) {
+                val data = dataState.data
+                if (currentSub == null && data != null) {
+                    FreshnessStrip(
+                        data = data,
+                        dataState = dataState,
+                        selectedQueueId = selectedQueueId,
+                        selectedQueueName = selectedQueueName,
+                        nowMs = nowMs,
+                        onClick = { viewModel.openSubScreen(AppSubScreen.DIAGNOSTICS) },
+                        modifier = Modifier.padding(horizontal = horizontalPad, vertical = 4.dp),
+                    )
+                }
+                val error = dataState.error
+                if (error != null && currentSub != AppSubScreen.DIAGNOSTICS) {
+                    ErrorBanner(
+                        title = s.errorRefreshTitle,
+                        message = if (dataState.data != null) s.errorShowingSaved(error) else error,
+                        isRetrying = dataState.refreshing,
+                        onRetry = { viewModel.refresh(true) },
+                        modifier = Modifier.padding(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = 4.dp),
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    if (currentSub != null) {
+                        tabStateHolder.SaveableStateProvider("sub-${currentSub.name}") {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                when (currentSub) {
+                                    AppSubScreen.PROFILES -> ProfilesScreen(viewModel)
+                                    AppSubScreen.ADDRESS_SEARCH -> AddressScreen(viewModel)
+                                    AppSubScreen.NOTIFICATION_SETTINGS -> NotificationSettingsScreen(viewModel)
+                                    AppSubScreen.NOTIFICATION_HISTORY -> NotificationHistoryScreen(viewModel)
+                                    AppSubScreen.EXPORT_BACKUP -> ExportScreen(viewModel)
+                                    AppSubScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel)
+                                    AppSubScreen.BACKGROUND_MODE -> BackgroundSettingsScreen(viewModel)
+                                }
                             }
                         }
-                    }
-                } else {
-                    Crossfade(
-                        targetState = selectedTab,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "tab-content",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { tab ->
-                        tabStateHolder.SaveableStateProvider(tab.name) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                when (tab) {
-                                    AppTab.SCHEDULE -> ScheduleScreen(viewModel)
-                                    AppTab.COMPARE -> CompareScreen(viewModel)
-                                    AppTab.ANALYTICS -> AnalyticsScreen(viewModel)
-                                    AppTab.HISTORY -> HistoryScreen(viewModel)
-                                    AppTab.MORE -> MoreScreen(viewModel)
+                    } else {
+                        Crossfade(
+                            targetState = selectedTab,
+                            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                            label = "tab-content",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { tab ->
+                            tabStateHolder.SaveableStateProvider(tab.name) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    when (tab) {
+                                        AppTab.SCHEDULE -> ScheduleScreen(viewModel)
+                                        AppTab.COMPARE -> CompareScreen(viewModel)
+                                        AppTab.ANALYTICS -> AnalyticsScreen(viewModel)
+                                        AppTab.HISTORY -> HistoryScreen(viewModel)
+                                        AppTab.MORE -> MoreScreen(viewModel)
+                                    }
                                 }
                             }
                         }
@@ -457,6 +572,7 @@ private fun FreshnessStrip(
     selectedQueueName: String,
     nowMs: Long,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val s = LocalAppStrings.current
     val fetchedMs = KyivTime.parseIsoMillis(data.fetchedAt)
@@ -511,9 +627,9 @@ private fun FreshnessStrip(
         shape = RoundedCornerShape(12.dp),
         color = container,
         contentColor = content,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+            .semantics { role = Role.Button },
     ) {
         Row(
             modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
@@ -556,7 +672,7 @@ private fun InitialLoadingScreen() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 32.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -577,7 +693,12 @@ private fun InitialLoadingScreen() {
                 )
             }
             Spacer(Modifier.height(20.dp))
-            Text("Energy MK", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Energy MK",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() },
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 s.loadingSubtitle,
@@ -614,7 +735,7 @@ private fun InitialErrorScreen(message: String, isRetrying: Boolean, onRetry: ()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -640,6 +761,7 @@ private fun InitialErrorScreen(message: String, isRetrying: Boolean, onRetry: ()
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(10.dp))
             Text(
@@ -650,12 +772,12 @@ private fun InitialErrorScreen(message: String, isRetrying: Boolean, onRetry: ()
                 modifier = Modifier.widthIn(max = 420.dp),
             )
             Spacer(Modifier.height(18.dp))
-            FilledTonalButton(onClick = onRetry, enabled = !isRetrying) {
+            Button(onClick = onRetry, enabled = !isRetrying) {
                 if (isRetrying) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = LocalContentColor.current,
                     )
                 } else {
                     MsIcon(R.drawable.ic_ms_refresh, contentDescription = null, modifier = Modifier.size(18.dp))

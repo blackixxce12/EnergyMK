@@ -17,28 +17,41 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -49,25 +62,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import ua.mk.energy.app.EnergyApplication
 import ua.mk.energy.app.R
 import ua.mk.energy.app.core.AddressProfile
-import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.data.UserPrefs
 import ua.mk.energy.app.i18n.AppLanguage
 import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.ui.components.EnergyCard
 import ua.mk.energy.app.ui.components.MsIcon
+import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.theme.EnergyTheme
 
@@ -82,13 +100,18 @@ import ua.mk.energy.app.ui.theme.EnergyTheme
 class WidgetConfigActivity : ComponentActivity() {
 
     private var appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
+    private var saving by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val widgetId = intent?.getIntExtra(
-            AppWidgetManager.EXTRA_APPWIDGET_ID,
-            AppWidgetManager.INVALID_APPWIDGET_ID,
-        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val widgetId = try {
+            intent?.getIntExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID,
+            ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        } catch (_: RuntimeException) {
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        }
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             setResult(RESULT_CANCELED)
             finish()
@@ -104,6 +127,7 @@ class WidgetConfigActivity : ComponentActivity() {
             WidgetConfigHost(
                 app = application as? EnergyApplication,
                 initialConfig = initialConfig,
+                saving = saving,
                 onSave = ::saveAndFinish,
                 onCancel = { finish() },
             )
@@ -111,17 +135,24 @@ class WidgetConfigActivity : ComponentActivity() {
     }
 
     private fun saveAndFinish(config: WidgetConfig) {
+        if (saving) return
         val id = appWidgetId
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
             setResult(RESULT_CANCELED)
             finish()
             return
         }
-        WidgetConfigStore.save(applicationContext, id, config)
-        WidgetUpdater.updateAll(applicationContext)
+        saving = true
+        val appContext = applicationContext ?: this
+        // Persist synchronously so a configuration rotation/process handoff cannot
+        // lose the RESULT_OK; the widget bind itself is refreshed off the main thread.
+        WidgetConfigStore.save(appContext, id, config, commit = true)
         val result = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
         setResult(RESULT_OK, result)
         finish()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            WidgetUpdater.updateOneNow(appContext, id)
+        }
     }
 }
 
@@ -129,6 +160,7 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun WidgetConfigHost(
     app: EnergyApplication?,
     initialConfig: WidgetConfig,
+    saving: Boolean,
     onSave: (WidgetConfig) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -166,6 +198,7 @@ private fun WidgetConfigHost(
             WidgetConfigScreen(
                 prefs = current,
                 initialConfig = initialConfig,
+                saving = saving,
                 onSave = onSave,
                 onCancel = onCancel,
             )
@@ -192,6 +225,7 @@ private fun ConfigLoadingScreen() {
 private fun WidgetConfigScreen(
     prefs: UserPrefs,
     initialConfig: WidgetConfig,
+    saving: Boolean,
     onSave: (WidgetConfig) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -213,12 +247,19 @@ private fun WidgetConfigScreen(
 
     val activeProfile = prefs.activeProfile()
     val activeName = profileDisplayName(activeProfile, s)
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(horizontalCutout),
         topBar = {
             TopAppBar(
+                windowInsets = TopAppBarDefaults.windowInsets.union(horizontalCutout),
+                scrollBehavior = scrollBehavior,
                 title = {
                     Text(
                         text = s.raw(R.string.widget_cfg_title),
@@ -241,169 +282,199 @@ private fun WidgetConfigScreen(
         },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(horizontalCutout)),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    Button(
-                        onClick = {
-                            onSave(
-                                WidgetConfig(
-                                    targetProfileId = selectedProfileKey.takeIf { it.isNotEmpty() },
-                                    colorScheme = colorScheme,
-                                    size = size,
-                                ).sanitized(),
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Button(
+                            enabled = !saving,
+                            onClick = {
+                                onSave(
+                                    WidgetConfig(
+                                        targetProfileId = selectedProfileKey.takeIf { it.isNotEmpty() },
+                                        colorScheme = colorScheme,
+                                        size = size,
+                                    ).sanitized(),
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            if (saving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = s.raw(R.string.widget_cfg_save),
+                                style = MaterialTheme.typography.labelLarge,
+                                textAlign = TextAlign.Center,
                             )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = s.raw(R.string.widget_cfg_save),
-                            style = MaterialTheme.typography.labelLarge,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = onCancel,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = s.actionCancel,
-                            style = MaterialTheme.typography.labelLarge,
-                            textAlign = TextAlign.Center,
-                        )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            enabled = !saving,
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = s.actionCancel,
+                                style = MaterialTheme.typography.labelLarge,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
         },
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            item(key = "subtitle") {
-                Text(
-                    text = s.raw(R.string.widget_cfg_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            item(key = "address") {
-                ConfigSection(
-                    icon = R.drawable.ic_ms_home,
-                    title = s.raw(R.string.widget_cfg_section_address),
-                    subtitle = s.raw(R.string.widget_cfg_section_address_hint),
-                ) {
-                    OptionRow(
-                        selected = selectedProfileKey.isEmpty(),
-                        onClick = { selectedProfileKey = "" },
-                        title = s.raw(R.string.widget_cfg_follow_active),
-                        subtitle = s.raw(R.string.widget_cfg_follow_active_subtitle, activeName),
-                        leading = {
-                            LeadingSlot {
-                                MsIcon(
-                                    R.drawable.ic_ms_home,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        },
-                    )
-                    prefs.profiles.forEach { profile ->
-                        val displayName = profileDisplayName(profile, s)
-                        OptionRow(
-                            selected = selectedProfileKey == profile.id,
-                            onClick = { selectedProfileKey = profile.id },
-                            title = "$displayName · " + s.raw(
-                                R.string.widget_cfg_queue_option,
-                                profile.queueName,
-                            ),
-                            subtitle = profile.addressLabel.takeIf { it.isNotBlank() },
-                            leading = {
-                                LeadingSlot {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(ProfilePalette.colorArgb(profile.colorIndex))),
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            item(key = "color") {
-                ConfigSection(
-                    icon = R.drawable.ic_ms_palette,
-                    title = s.raw(R.string.widget_cfg_section_color),
-                    subtitle = s.raw(R.string.widget_cfg_section_color_hint),
-                ) {
-                    val colorOptions = listOf(
-                        Triple(
-                            WidgetConfig.COLOR_NAVY,
-                            R.string.widget_cfg_color_navy,
-                            R.string.widget_cfg_color_navy_desc,
-                        ),
-                        Triple(
-                            WidgetConfig.COLOR_LIGHT,
-                            R.string.widget_cfg_color_light,
-                            R.string.widget_cfg_color_light_desc,
-                        ),
-                        Triple(
-                            WidgetConfig.COLOR_ACCENT,
-                            R.string.widget_cfg_color_accent,
-                            R.string.widget_cfg_color_accent_desc,
-                        ),
-                    )
-                    colorOptions.forEach { (key, titleRes, descRes) ->
-                        OptionRow(
-                            selected = colorScheme == key,
-                            onClick = { colorScheme = key },
-                            title = s.raw(titleRes),
-                            subtitle = s.raw(descRes),
-                        )
-                    }
-                }
-            }
-
-            item(key = "size") {
-                ConfigSection(
-                    icon = R.drawable.ic_ms_tune,
-                    title = s.raw(R.string.widget_cfg_section_size),
-                    subtitle = s.raw(R.string.widget_cfg_section_size_hint),
-                ) {
-                    OptionRow(
-                        selected = size == WidgetConfig.SIZE_REGULAR,
-                        onClick = { size = WidgetConfig.SIZE_REGULAR },
-                        title = s.raw(R.string.widget_cfg_size_regular),
-                        subtitle = s.raw(R.string.widget_cfg_size_regular_desc),
-                    )
-                    OptionRow(
-                        selected = size == WidgetConfig.SIZE_COMPACT,
-                        onClick = { size = WidgetConfig.SIZE_COMPACT },
-                        title = s.raw(R.string.widget_cfg_size_compact),
-                        subtitle = s.raw(R.string.widget_cfg_size_compact_desc),
-                    )
-                    Spacer(Modifier.height(2.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "subtitle") {
                     Text(
-                        text = s.raw(R.string.widget_cfg_size_helper),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = s.raw(R.string.widget_cfg_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+
+                item(key = "address") {
+                    ConfigSection(
+                        icon = R.drawable.ic_ms_home,
+                        title = s.raw(R.string.widget_cfg_section_address),
+                        subtitle = s.raw(R.string.widget_cfg_section_address_hint),
+                    ) {
+                        Column(modifier = Modifier.selectableGroup()) {
+                            OptionRow(
+                                selected = selectedProfileKey.isEmpty(),
+                                onClick = { selectedProfileKey = "" },
+                                title = s.raw(R.string.widget_cfg_follow_active),
+                                subtitle = s.raw(R.string.widget_cfg_follow_active_subtitle, activeName),
+                                leading = {
+                                    LeadingSlot {
+                                        MsIcon(
+                                            R.drawable.ic_ms_home,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                },
+                            )
+                            prefs.profiles.forEach { profile ->
+                                val displayName = profileDisplayName(profile, s)
+                                OptionRow(
+                                    selected = selectedProfileKey == profile.id,
+                                    onClick = { selectedProfileKey = profile.id },
+                                    title = "$displayName · " + s.raw(
+                                        R.string.widget_cfg_queue_option,
+                                        profile.queueName,
+                                    ),
+                                    subtitle = profile.addressLabel.takeIf { it.isNotBlank() },
+                                    leading = {
+                                        LeadingSlot {
+                                            ProfileColorDot(
+                                                colorIndex = profile.colorIndex,
+                                                size = 12.dp,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "color") {
+                    ConfigSection(
+                        icon = R.drawable.ic_ms_palette,
+                        title = s.raw(R.string.widget_cfg_section_color),
+                        subtitle = s.raw(R.string.widget_cfg_section_color_hint),
+                    ) {
+                        val colorOptions = listOf(
+                            Triple(
+                                WidgetConfig.COLOR_NAVY,
+                                R.string.widget_cfg_color_navy,
+                                R.string.widget_cfg_color_navy_desc,
+                            ),
+                            Triple(
+                                WidgetConfig.COLOR_LIGHT,
+                                R.string.widget_cfg_color_light,
+                                R.string.widget_cfg_color_light_desc,
+                            ),
+                            Triple(
+                                WidgetConfig.COLOR_ACCENT,
+                                R.string.widget_cfg_color_accent,
+                                R.string.widget_cfg_color_accent_desc,
+                            ),
+                        )
+                        Column(modifier = Modifier.selectableGroup()) {
+                            colorOptions.forEach { (key, titleRes, descRes) ->
+                                OptionRow(
+                                    selected = colorScheme == key,
+                                    onClick = { colorScheme = key },
+                                    title = s.raw(titleRes),
+                                    subtitle = s.raw(descRes),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "size") {
+                    ConfigSection(
+                        icon = R.drawable.ic_ms_tune,
+                        title = s.raw(R.string.widget_cfg_section_size),
+                        subtitle = s.raw(R.string.widget_cfg_section_size_hint),
+                    ) {
+                        Column(modifier = Modifier.selectableGroup()) {
+                            OptionRow(
+                                selected = size == WidgetConfig.SIZE_REGULAR,
+                                onClick = { size = WidgetConfig.SIZE_REGULAR },
+                                title = s.raw(R.string.widget_cfg_size_regular),
+                                subtitle = s.raw(R.string.widget_cfg_size_regular_desc),
+                            )
+                            OptionRow(
+                                selected = size == WidgetConfig.SIZE_COMPACT,
+                                onClick = { size = WidgetConfig.SIZE_COMPACT },
+                                title = s.raw(R.string.widget_cfg_size_compact),
+                                subtitle = s.raw(R.string.widget_cfg_size_compact_desc),
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = s.raw(R.string.widget_cfg_size_helper),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -435,7 +506,11 @@ private fun ConfigSection(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
@@ -462,13 +537,14 @@ private fun OptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(MaterialTheme.shapes.small)
             .selectable(
                 selected = selected,
                 onClick = onClick,
                 role = Role.RadioButton,
             )
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)

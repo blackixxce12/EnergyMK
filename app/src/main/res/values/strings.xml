@@ -256,7 +256,7 @@
     <string name="kind_difference">Відмінність</string>
     <string name="kind_all_probably">Можливо в усіх</string>
     <string name="kind_uncertainty">Невизначеність</string>
-    <string name="methodology_title">Як ми вважаємо</string>
+    <string name="methodology_title">Як ми рахуємо</string>
     <string name="methodology_1">1 слот = 30 хвилин. 48 слотів = 24 номінальні години за київським часом (Europe/Kyiv). У дні переведення годинників сітка все одно містить 48 підписаних слотів.</string>
     <string name="methodology_2">Світло — слоти ON (відключення не заплановано). Відключення — OFF і SURE_OFF. «Можливе відключення» — PROBABLY_OFF: воно не вважається ні гарантованим світлом, ні гарантованим відключенням.</string>
     <string name="methodology_3">Найбільше світла — максимум гарантованого світла (ON). Найменше світла — мінімум. Найбільше невизначеності — максимум слотів PROBABLY_OFF. Якщо значення рівні, показуються всі лідери.</string>

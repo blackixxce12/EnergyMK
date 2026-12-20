@@ -31,4 +31,8 @@
     <string name="widget_cfg_size_helper">Компактний розмір приховує другорядні деталі: у статусі — рядок наступної зміни й час оновлення, у графіку — підсумки та легенду.</string>
 
     <string name="widget_cfg_save">Зберегти</string>
+    <string name="widget_preview_queue" translatable="false">6.2</string>
+    <string name="widget_preview_slot_range" translatable="false">12:00–12:30</string>
+    <string name="widget_preview_footer" translatable="false">12:18 · Europe/Kyiv</string>
+    <string name="widget_preview_tz" translatable="false">Europe/Kyiv</string>
 </resources>
