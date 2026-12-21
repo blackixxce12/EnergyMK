@@ -1303,6 +1303,36 @@ class ExportCalendarTest {
     }
 
     @Test
+    fun exportManager_csv_preservesFiveStatusCodeAndMacroCategory() {
+        val data = appData(
+            days = listOf(
+                dayData(
+                    D1,
+                    Q6,
+                    "6.2",
+                    slots(
+                        0 to Statuses.POSSIBLE_OUTAGE,
+                        1 to Statuses.PROBABLY_OFF,
+                        2 to Statuses.OFF,
+                        3 to Statuses.SURE_OFF,
+                    ),
+                ),
+            ),
+        )
+        val csv = ExportManager.buildScheduleCsv(data, Q6, "6.2", "home")
+        val rows = parseCsv(csv.removePrefix("\uFEFF"))
+        val schedule = rows.filter { it[0] == "SCHEDULE" }
+        assertEquals("POSSIBLE_OUTAGE", schedule[0][6])
+        assertEquals("PROBABLY", schedule[0][7])
+        assertEquals("PROBABLY_OFF", schedule[1][6])
+        assertEquals("PROBABLY", schedule[1][7])
+        assertEquals("OFF", schedule[2][6])
+        assertEquals("OFF", schedule[2][7])
+        assertEquals("SURE_OFF", schedule[3][6])
+        assertEquals("OFF", schedule[3][7])
+    }
+
+    @Test
     fun exportManager_csv_neutralizesFormulaInjectionInTextColumnsOnly() {
         assertEquals("=SUM(A1)", ExportManager.csvEscape("=SUM(A1)"))
         assertEquals("", ExportManager.neutralizeCsvFormula(""))

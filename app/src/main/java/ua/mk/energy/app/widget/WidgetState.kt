@@ -16,8 +16,8 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
 import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.data.UserPrefs
@@ -386,26 +386,26 @@ internal fun summaryMinutes(statuses: List<String>): Triple<Int, Int, Int> {
 }
 
 /**
- * Index of the first later slot whose category differs from the current slot's
- * category, or null when nothing changes until the end of the day.
+ * Index of the first later slot whose official five-state status differs from
+ * the current slot's, or null when nothing changes until the end of the day.
  */
 internal fun nextChangeIndex(statuses: List<String>, nowSlotIndex: Int): Int? {
     if (statuses.isEmpty()) return null
-    val current = statusCategory(statuses.getOrElse(nowSlotIndex) { Statuses.ON })
+    val current = statusKey(statuses.getOrElse(nowSlotIndex) { Statuses.ON })
     val from = (nowSlotIndex + 1).coerceAtLeast(0)
     for (i in from until statuses.size) {
-        if (statusCategory(statuses[i]) != current) return i
+        if (statusKey(statuses[i]) != current) return i
     }
     return null
 }
 
-/** "Next: 15:00 — Light on schedule" or "No changes until the end of the day". */
+/** "Next: 15:00 — Є світло" or "No changes until the end of the day". */
 internal fun nextChangeText(state: WidgetState, statuses: List<String>): String {
     val s = state.s
     val index = nextChangeIndex(statuses, state.now.slotIndex) ?: return s.widgetNoMoreChanges
     val nextTime = state.data?.timeSeries?.getOrNull(index)?.start?.takeIf { it.isNotBlank() }
         ?: KyivTime.formatMinutesOfDay(index * Statuses.SLOT_MINUTES)
-    val nextLabel = statusCategoryLabel(s, statuses.getOrElse(index) { Statuses.ON })
+    val nextLabel = statusFullLabel(s, statuses.getOrElse(index) { Statuses.ON })
     return s.widgetNext("$nextTime — $nextLabel")
 }
 

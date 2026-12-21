@@ -1234,7 +1234,7 @@ private fun DifferencesSection(result: CompareResult) {
                                     w.start,
                                     w.end,
                                     s.slotsCount(w.slotCount),
-                                    if (w.kind == "all_on") s.legendOn else s.legendOff,
+                                    if (w.kind == "all_on") s.categoryLongOn else s.categoryLongOff,
                                 ),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

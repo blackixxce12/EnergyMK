@@ -40,7 +40,9 @@ import ua.mk.energy.app.core.kyivSlotDelayMs
 import ua.mk.energy.app.core.kyivSlotInstantMs
 import ua.mk.energy.app.core.mergedOffRuns
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
+import ua.mk.energy.app.core.statusNextLabel
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.notificationTag
@@ -223,7 +225,7 @@ object EnergyNotifications {
                 val slotIndex = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
                 val body = if (day != null && queue != null) {
                     val code = day.statusesFor(queue.id).getOrNull(slotIndex) ?: Statuses.ON
-                    s.notifTestBody(statusCategoryLabel(s, code), queue.name, now.currentSlotRange)
+                    s.notifTestBody(statusFullLabel(s, code), queue.name, now.currentSlotRange)
                 } else {
                     s.notifTestBodyNoData
                 }
@@ -739,21 +741,18 @@ object EnergyNotifications {
         data: AppData,
         statuses: List<String>,
         slotIndex: Int,
-        category: StatusCategory,
+        @Suppress("UNUSED_PARAMETER") category: StatusCategory,
         now: KyivTime.Now,
     ): String {
+        val currentKey = statusKey(statuses.getOrNull(slotIndex) ?: Statuses.ON)
         val nextIndex = ((slotIndex + 1) until Statuses.SLOT_COUNT).firstOrNull { index ->
-            statusCategory(statuses.getOrNull(index) ?: Statuses.ON) != category
+            statusKey(statuses.getOrNull(index) ?: Statuses.ON) != currentKey
         } ?: return s.notifStatusBodyNoNext
 
         val nextCode = statuses.getOrNull(nextIndex) ?: Statuses.ON
         val nextTime = data.timeSeries.getOrNull(nextIndex)?.start?.takeIf { it.isNotBlank() }
             ?: KyivTime.formatMinutesOfDay(nextIndex * Statuses.SLOT_MINUTES)
-        val nextLabel = when (statusCategory(nextCode)) {
-            StatusCategory.ON -> s.heroNextOn
-            StatusCategory.PROBABLY -> s.heroNextProbably
-            StatusCategory.OFF -> s.heroNextOff
-        }
+        val nextLabel = statusNextLabel(s, nextCode)
         val millis = try {
             kyivSlotDelayMs(now.date, nextIndex, now.epochMs)
         } catch (_: Throwable) {

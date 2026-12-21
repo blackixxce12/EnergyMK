@@ -81,7 +81,8 @@ import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.core.statusKey
+import ua.mk.energy.app.core.statusNextLabel
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.data.UserPrefs
@@ -575,10 +576,10 @@ private fun ProfileLiveStatus(
                     ?.let { "${it.start}–${it.end}" }
                     ?: now.currentSlotRange
                 val nextText = remember(statuses, slotIndex, data.timeSeries, s) {
-                    val currentCategory = statusCategory(statuses.getOrElse(slotIndex) { Statuses.ON })
+                    val currentStatus = statusKey(statuses.getOrElse(slotIndex) { Statuses.ON })
                     var nextIndex = -1
                     for (i in slotIndex + 1 until statuses.size) {
-                        if (statusCategory(statuses[i]) != currentCategory) {
+                        if (statusKey(statuses[i]) != currentStatus) {
                             nextIndex = i
                             break
                         }
@@ -591,7 +592,7 @@ private fun ProfileLiveStatus(
                         s.raw(
                             R.string.prof_status_next,
                             nextStart,
-                            statusCategoryLabel(s, statuses[nextIndex]),
+                            statusNextLabel(s, statuses[nextIndex]),
                         )
                     }
                 }

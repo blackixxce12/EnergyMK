@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn user_agent_tracks_cargo_pkg_version() {
         assert!(USER_AGENT.starts_with(&format!("EnergyMK/{} ", env!("CARGO_PKG_VERSION"))));
-        assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "1.3.0");
     }
 
     #[test]

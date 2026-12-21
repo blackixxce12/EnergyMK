@@ -50,6 +50,7 @@ import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.theme.LocalEnergyStatusColors
@@ -65,21 +66,20 @@ data class StatusSpan(
     val minutes: Int,
 )
 
-/** Merges consecutive slots of the same category (ON / PROBABLY_OFF / OFF+SURE_OFF). */
+/**
+ * Merges consecutive slots with the same canonical five-state code
+ * (ON / POSSIBLE_OUTAGE / PROBABLY_OFF / OFF / SURE_OFF). The aggregate
+ * [StatusSpan.category] is still available for analytics/filtering, but
+ * adjacent official states are never collapsed into one interval.
+ */
 fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>): List<StatusSpan> {
     if (statuses.isEmpty()) return emptyList()
     val result = mutableListOf<StatusSpan>()
     var start = 0
-    var currentCategory = statusCategory(statuses[0])
-    var rawCodes = mutableListOf(statuses[0])
+    var currentKey = statusKey(statuses[0])
 
     fun close(endExclusive: Int) {
         val lastIndex = endExclusive - 1
-        val raw = when (currentCategory) {
-            StatusCategory.ON -> Statuses.ON
-            StatusCategory.PROBABLY -> Statuses.PROBABLY_OFF
-            StatusCategory.OFF -> if (rawCodes.all { it == Statuses.SURE_OFF }) Statuses.SURE_OFF else Statuses.OFF
-        }
         result += StatusSpan(
             startIndex = start,
             endIndex = lastIndex,
@@ -87,23 +87,20 @@ fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>): List<StatusSpa
                 ?: KyivTime.formatSlotBoundaryMinutes(start * Statuses.SLOT_MINUTES),
             end = timeSeries.getOrNull(lastIndex)?.end
                 ?: KyivTime.formatSlotBoundaryMinutes((lastIndex + 1) * Statuses.SLOT_MINUTES),
-            category = currentCategory,
-            rawCode = raw,
+            category = statusCategory(currentKey),
+            rawCode = currentKey,
             minutes = (endExclusive - start) * Statuses.SLOT_MINUTES,
         )
     }
 
     for (i in 1..statuses.size) {
-        val cat = if (i < statuses.size) statusCategory(statuses[i]) else null
-        if (cat == null || cat != currentCategory) {
+        val key = if (i < statuses.size) statusKey(statuses[i]) else null
+        if (key == null || key != currentKey) {
             close(i)
-            if (cat != null) {
+            if (key != null) {
                 start = i
-                currentCategory = cat
-                rawCodes = mutableListOf(statuses[i])
+                currentKey = key
             }
-        } else {
-            rawCodes.add(statuses[i])
         }
     }
     return result
@@ -115,12 +112,12 @@ fun categoryLongLabel(s: AppStrings, category: StatusCategory): String = when (c
     StatusCategory.PROBABLY -> s.categoryLongProbably
 }
 
-/** "light 00:00–02:00, outage 02:00–03:30…" (localized) for TalkBack summaries. */
+/** "Є світло 00:00–02:00, ..." (localized) for TalkBack summaries. */
 fun describeStatuses(s: AppStrings, statuses: List<String>, timeSeries: List<TimeSlot>, from: Int = 0, to: Int = 48): String {
     val slice = statuses.subList(from.coerceIn(0, statuses.size), to.coerceIn(0, statuses.size))
     val shifted = timeSeries.drop(from.coerceIn(0, timeSeries.size))
     return spansFor(slice, shifted).joinToString(", ") {
-        "${categoryLongLabel(s, it.category)} ${it.start}–${it.end}"
+        "${statusFullLabel(s, it.rawCode)} ${it.start}–${it.end}"
     }.ifBlank { s.describeNoData }
 }
 
@@ -490,11 +487,7 @@ private fun CompareCell(code: String, modifier: Modifier = Modifier) {
     val visual = statusVisual(code)
     val shape = RoundedCornerShape(5.dp)
     val cat = statusCategory(code)
-    val icon = when (cat) {
-        StatusCategory.ON -> R.drawable.ic_ms_lightbulb_fill
-        StatusCategory.PROBABLY -> R.drawable.ic_ms_question_mark
-        StatusCategory.OFF -> R.drawable.ic_ms_power_off
-    }
+    val icon = visual.icon
     Box(
         modifier = modifier
             .height(25.dp)

@@ -8,22 +8,34 @@ pub const TIMEZONE_NAME: &str = "Europe/Kyiv";
 pub const SLOT_COUNT: usize = 48;
 pub const SLOT_MINUTES: i64 = 30;
 
+/// Official website statuses (see the legend at off.energy.mk.ua):
+/// - `ON` / `ENABLE` — "Є світло" (green)
+/// - `POSSIBLE_OUTAGE` — "Відключення можливе" (pale yellow)
+/// - `PROBABLY_OFF` — "Заживлення/знеструмлення" (yellow)
+/// - `OFF` — "Прогнозоване відключення" (pink)
+/// - `SURE_OFF` — "Додаткове відключення" (red)
+///
+/// `PossibleOutage` and `ProbablyOff` stay distinct in the domain model even
+/// though both belong to the aggregate `Probably` category used by analytics,
+/// comparison and calendar grouping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Status {
     On,
+    PossibleOutage,
+    ProbablyOff,
     Off,
     SureOff,
-    ProbablyOff,
 }
 
 impl Status {
     pub fn from_api(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_uppercase().as_str() {
             "ON" | "ENABLE" => Some(Status::On),
+            "POSSIBLE_OUTAGE" => Some(Status::PossibleOutage),
+            "PROBABLY_OFF" => Some(Status::ProbablyOff),
             "OFF" => Some(Status::Off),
             "SURE_OFF" => Some(Status::SureOff),
-            "PROBABLY_OFF" | "POSSIBLE_OUTAGE" => Some(Status::ProbablyOff),
             _ => None,
         }
     }
@@ -32,7 +44,7 @@ impl Status {
         match self {
             Status::On => StatusCategory::On,
             Status::Off | Status::SureOff => StatusCategory::Off,
-            Status::ProbablyOff => StatusCategory::Probably,
+            Status::PossibleOutage | Status::ProbablyOff => StatusCategory::Probably,
         }
     }
 }

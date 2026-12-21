@@ -15,7 +15,7 @@ import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.BackgroundModes
 import ua.mk.energy.app.core.Envelope
 import ua.mk.energy.app.core.Statuses
-import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.data.DiagnosticsStore
 import ua.mk.energy.app.data.RefreshAttempt
@@ -504,7 +504,7 @@ object BackgroundEngine {
                     R.string.ne_monitor_body,
                     profileName,
                     queue.name,
-                    statusCategoryLabel(s, code),
+                    statusFullLabel(s, code),
                     now.currentSlotRange,
                 )
             }

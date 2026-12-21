@@ -259,7 +259,7 @@
                 android:stretchMode="columnWidth"
                 android:verticalSpacing="3dp" />
 
-            <!-- Legend -->
+            <!-- Legend: five official statuses (short labels; full descriptions in talkback) -->
             <LinearLayout
                 android:id="@+id/widget_schedule_legend_row"
                 android:layout_width="match_parent"
@@ -275,7 +275,21 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:drawableStart="@drawable/widget_dot_on"
-                    android:drawablePadding="4dp"
+                    android:drawablePadding="2dp"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#B9D3EA"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/widget_legend_possible"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:drawableStart="@drawable/widget_dot_possible"
+                    android:drawablePadding="2dp"
                     android:ellipsize="end"
                     android:gravity="center_vertical"
                     android:includeFontPadding="false"
@@ -289,7 +303,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:drawableStart="@drawable/widget_dot_probably"
-                    android:drawablePadding="4dp"
+                    android:drawablePadding="2dp"
                     android:ellipsize="end"
                     android:gravity="center_vertical"
                     android:includeFontPadding="false"
@@ -303,13 +317,28 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:drawableStart="@drawable/widget_dot_off"
-                    android:drawablePadding="4dp"
+                    android:drawablePadding="2dp"
                     android:ellipsize="end"
                     android:gravity="center_vertical"
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textColor="#B9D3EA"
                     android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/widget_legend_sure_off"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:drawableStart="@drawable/widget_dot_sure_off"
+                    android:drawablePadding="2dp"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#B9D3EA"
+                    android:textSize="11sp" />
+
             </LinearLayout>
         </LinearLayout>
 

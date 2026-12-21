@@ -82,7 +82,7 @@
     <string name="prof_rules_warn_title">Предупреждение перед отключением</string>
     <string name="prof_rules_warn_off">Выкл</string>
     <string name="prof_rules_warn_minutes">%1$d мин</string>
-    <string name="prof_rules_warn_helper">Предупреждение отправляется перед плановым отключением, когда график на сегодня уже опубликован.</string>
+    <string name="prof_rules_warn_helper">Предупреждение отправляется перед отключением по графику, когда график на сегодня уже опубликован.</string>
     <string name="prof_rules_outage_start_title">Начало отключения</string>
     <string name="prof_rules_outage_start_sub">Когда по графику начинается отключение</string>
     <string name="prof_rules_restore_title">Восстановление электроснабжения</string>

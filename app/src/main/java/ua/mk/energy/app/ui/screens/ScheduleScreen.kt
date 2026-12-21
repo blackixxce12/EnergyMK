@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import ua.mk.energy.app.ui.components.rememberExpandedSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -70,10 +74,12 @@ import ua.mk.energy.app.core.kyivSlotDelayMs
 import ua.mk.energy.app.core.queueById
 import ua.mk.energy.app.core.queueTypeLabel
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.statusDescription
 import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
+import ua.mk.energy.app.core.statusNextLabel
+import ua.mk.energy.app.core.statusShortLabel
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.transportLabel
 import ua.mk.energy.app.i18n.AppStrings
@@ -89,6 +95,8 @@ import ua.mk.energy.app.ui.components.NoticeBanner
 import ua.mk.energy.app.ui.components.ProfileColorDot
 import ua.mk.energy.app.ui.components.QueueBadge
 import ua.mk.energy.app.ui.components.QueueChipFlow
+import ua.mk.energy.app.ui.components.ScheduleClockCard
+import ua.mk.energy.app.ui.components.ScheduleClockStyle
 import ua.mk.energy.app.ui.components.SectionHeader
 import ua.mk.energy.app.ui.components.StatusBadge
 import ua.mk.energy.app.ui.components.StatusLegend
@@ -99,6 +107,8 @@ import ua.mk.energy.app.ui.components.statusVisual
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.util.KyivTime
 import ua.mk.energy.app.ui.util.rememberKyivNow
+
+private enum class ScheduleContentView { TABLE, CLOCKS, DARK_CLOCKS }
 
 @Composable
 fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
@@ -147,20 +157,31 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
 
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var detailSlot by rememberSaveable { mutableStateOf<Int?>(null) }
+    var viewMode by rememberSaveable { mutableStateOf(ScheduleContentView.TABLE) }
 
     // Derived day data is computed in the composable scope (LazyListScope is not @Composable).
     val statuses = remember(selectedDay, selectedQueue.id) {
         if (selectedDay != null && selectedDay.hasSchedule) selectedDay.statusesFor(selectedQueue.id) else emptyList()
     }
     val spans = remember(statuses, data.timeSeries) { spansFor(statuses, data.timeSeries) }
-    val onMinutes = remember(statuses) {
-        statuses.count { statusCategory(it) == StatusCategory.ON } * Statuses.SLOT_MINUTES
+    val minutesByStatus = remember(statuses) {
+        val counts = HashMap<String, Int>(5)
+        for (code in statuses) {
+            val key = statusKey(code)
+            counts[key] = (counts[key] ?: 0) + Statuses.SLOT_MINUTES
+        }
+        counts
     }
-    val offMinutes = remember(statuses) {
-        statuses.count { statusCategory(it) == StatusCategory.OFF } * Statuses.SLOT_MINUTES
-    }
-    val probablyMinutes = remember(statuses) {
-        statuses.count { statusCategory(it) == StatusCategory.PROBABLY } * Statuses.SLOT_MINUTES
+    val onMinutes = minutesByStatus[Statuses.ON] ?: 0
+    val possibleMinutes = minutesByStatus[Statuses.POSSIBLE_OUTAGE] ?: 0
+    val probablyMinutes = minutesByStatus[Statuses.PROBABLY_OFF] ?: 0
+    val offMinutes = minutesByStatus[Statuses.OFF] ?: 0
+    val sureOffMinutes = minutesByStatus[Statuses.SURE_OFF] ?: 0
+    val uncertainMinutes = possibleMinutes + probablyMinutes
+    val listState = rememberLazyListState()
+    val hasSubSchedule = selectedQueue.type == "sub" && selectedDay != null && selectedDay.hasSchedule
+    LaunchedEffect(viewMode, selectedQueue.id, selectedDate) {
+        listState.scrollToItem(0)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -184,6 +205,7 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -199,73 +221,106 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                item(key = "hero") {
-                    ScheduleHero(
-                        data = data,
-                        queue = selectedQueue,
-                        selectedDate = selectedDate,
-                        liveToday = liveToday,
-                        selectedDay = selectedDay,
-                    )
+                if (hasSubSchedule) {
+                    item(key = "view-switch") {
+                        ScheduleViewSwitch(
+                            selected = viewMode,
+                            onSelect = { viewMode = it },
+                        )
+                    }
                 }
-
-                if (selectedQueue.type != "sub") {
-                    item(key = "non-sub-queue") {
-                        NonSubQueueCard(
+                if (hasSubSchedule && viewMode != ScheduleContentView.TABLE) {
+                    val day = selectedDay
+                    item(key = "clock") {
+                        ScheduleClockCard(
+                            day = day,
                             queue = selectedQueue,
-                            onPickSubQueue = { showQueueSheet = true },
+                            dateLabel = day.dateLabel,
+                            timeSeries = data.timeSeries,
+                            now = coarseNow,
+                            style = if (viewMode == ScheduleContentView.DARK_CLOCKS) {
+                                ScheduleClockStyle.DARK
+                            } else {
+                                ScheduleClockStyle.LIGHT
+                            },
                         )
                     }
-                } else if (selectedDay != null && selectedDay.hasSchedule) {
-                    val isLiveToday = selectedDay.date == liveToday
-
-                    item(key = "day-summary") {
-                        DaySummaryCard(
-                            day = selectedDay,
-                            onMinutes = onMinutes,
-                            offMinutes = offMinutes,
-                            probablyMinutes = probablyMinutes,
-                        )
-                    }
-                    item(key = "windows-header") {
-                        SectionHeader(
-                            title = s.windowsTitle,
-                            subtitle = s.windowsSubtitle,
-                        )
-                    }
-                    item(key = "windows") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            spans.forEach { span ->
-                                WindowRow(
-                                    span = span,
-                                    isNow = isLiveToday && coarseNow.slotIndex in span.startIndex..span.endIndex,
-                                )
-                            }
-                        }
-                    }
-                    item(key = "legend") {
+                    item(key = "clock-legend") {
                         StatusLegend()
                     }
-                    item(key = "grid-header") {
-                        SectionHeader(
-                            title = s.gridTitle,
-                            subtitle = s.gridSubtitle,
+                } else {
+                    item(key = "hero") {
+                        ScheduleHero(
+                            data = data,
+                            queue = selectedQueue,
+                            selectedDate = selectedDate,
+                            liveToday = liveToday,
+                            selectedDay = selectedDay,
                         )
                     }
-                    item(key = "grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            dayBlocks(s).forEach { block ->
-                                DayBlockCard(
-                                    block = block,
-                                    queue = selectedQueue,
-                                    statuses = statuses,
-                                    timeSeries = data.timeSeries,
-                                    nowSlotIndex = if (isLiveToday) coarseNow.slotIndex else null,
-                                    onSlotClick = { detailSlot = it },
-                                )
+
+                    if (selectedQueue.type != "sub") {
+                        item(key = "non-sub-queue") {
+                            NonSubQueueCard(
+                                queue = selectedQueue,
+                                onPickSubQueue = { showQueueSheet = true },
+                            )
+                        }
+                    } else if (selectedDay != null && selectedDay.hasSchedule) {
+                        val isLiveToday = selectedDay.date == liveToday
+                        item(key = "day-summary") {
+                            DaySummaryCard(
+                                day = selectedDay,
+                                onMinutes = onMinutes,
+                                possibleMinutes = possibleMinutes,
+                                probablyMinutes = probablyMinutes,
+                                offMinutes = offMinutes,
+                                sureOffMinutes = sureOffMinutes,
+                                uncertainMinutes = uncertainMinutes,
+                            )
+                        }
+                        item(key = "windows-header") {
+                            SectionHeader(
+                                title = s.windowsTitle,
+                                subtitle = s.windowsSubtitle,
+                            )
+                        }
+                        item(key = "windows") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                spans.forEach { span ->
+                                    WindowRow(
+                                        span = span,
+                                        isNow = isLiveToday && coarseNow.slotIndex in span.startIndex..span.endIndex,
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "legend") {
+                            StatusLegend()
+                        }
+                        item(key = "grid-header") {
+                            SectionHeader(
+                                title = s.gridTitle,
+                                subtitle = s.gridSubtitle,
+                            )
+                        }
+                        item(key = "grid") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                dayBlocks(s).forEach { block ->
+                                    DayBlockCard(
+                                        block = block,
+                                        queue = selectedQueue,
+                                        statuses = statuses,
+                                        timeSeries = data.timeSeries,
+                                        nowSlotIndex = if (isLiveToday) coarseNow.slotIndex else null,
+                                        onSlotClick = { detailSlot = it },
+                                    )
+                                }
                             }
                         }
                     }
+                }
+                if (hasSubSchedule) {
                     item(key = "footer") {
                         Text(
                             text = s.scheduleFooter(KyivTime.utcOffsetLabel(coarseNow.epochMs)),
@@ -307,6 +362,59 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
             isLiveToday = selectedDay.date == liveToday,
             onDismiss = { detailSlot = null },
         )
+    }
+}
+
+@Composable
+private fun ScheduleViewSwitch(
+    selected: ScheduleContentView,
+    onSelect: (ScheduleContentView) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val options = listOf(
+        ScheduleContentView.TABLE to s.scheduleViewTable,
+        ScheduleContentView.CLOCKS to s.scheduleViewClocks,
+        ScheduleContentView.DARK_CLOCKS to s.scheduleViewDarkClocks,
+    )
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            options.forEach { (mode, label) ->
+                val isSelected = selected == mode
+                Surface(
+                    onClick = { onSelect(mode) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .semantics { this.selected = isSelected },
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -587,17 +695,13 @@ private fun overviewNextChangeText(
     timeSeries: List<TimeSlot>,
     slotIndex: Int,
 ): String {
-    val currentCategory = statusCategory(statuses.getOrElse(slotIndex) { Statuses.ON })
+    val currentKey = statusKey(statuses.getOrElse(slotIndex) { Statuses.ON })
     val nextIndex = ((slotIndex + 1) until Statuses.SLOT_COUNT).firstOrNull { index ->
-        statusCategory(statuses.getOrElse(index) { Statuses.ON }) != currentCategory
+        statusKey(statuses.getOrElse(index) { Statuses.ON }) != currentKey
     } ?: return s.widgetNoMoreChanges
     val nextTime = timeSeries.getOrNull(nextIndex)?.start?.takeIf { it.isNotBlank() }
         ?: KyivTime.formatMinutesOfDay(nextIndex * Statuses.SLOT_MINUTES)
-    val nextLabel = when (statusCategory(statuses.getOrNull(nextIndex) ?: Statuses.ON)) {
-        StatusCategory.ON -> s.heroNextOn
-        StatusCategory.PROBABLY -> s.heroNextProbably
-        StatusCategory.OFF -> s.heroNextOff
-    }
+    val nextLabel = statusNextLabel(s, statuses.getOrNull(nextIndex) ?: Statuses.ON)
     return s.widgetNext("$nextTime — $nextLabel")
 }
 
@@ -803,12 +907,12 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
     val visual = statusVisual(code)
     val shape = MaterialTheme.shapes.extraLarge
 
-    // Next change is detected by semantic category (ON / PROBABLY_OFF / outage),
-    // so an OFF→SURE_OFF subtype change does not announce a "new" status.
-    val currentCategory = statusCategory(code)
+    // Next change uses the five official states, so every visible change
+    // (including POSSIBLE_OUTAGE ↔ PROBABLY_OFF and OFF ↔ SURE_OFF) is announced.
+    val currentKey = statusKey(code)
     val nextIndex = remember(statuses, slotIndex, code) {
         ((slotIndex + 1) until Statuses.SLOT_COUNT).firstOrNull {
-            statusCategory(statuses.getOrNull(it) ?: Statuses.ON) != currentCategory
+            statusKey(statuses.getOrNull(it) ?: Statuses.ON) != currentKey
         }
     }
     val nextText = if (nextIndex == null) {
@@ -816,11 +920,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
     } else {
         val millis = kyivSlotDelayMs(now.date, nextIndex, now.epochMs)
         val nextTime = data.timeSeries.getOrNull(nextIndex)?.start ?: KyivTime.formatMinutesOfDay(nextIndex * 30)
-        val nextLabel = when (statusCategory(statuses.getOrNull(nextIndex) ?: Statuses.ON)) {
-            StatusCategory.ON -> s.heroNextOn
-            StatusCategory.PROBABLY -> s.heroNextProbably
-            StatusCategory.OFF -> s.heroNextOff
-        }
+        val nextLabel = statusNextLabel(s, statuses.getOrNull(nextIndex) ?: Statuses.ON)
         s.heroNextChange(nextTime, nextLabel, KyivTime.formatCountdownMillis(millis, s))
     }
     val minutesLeft = KyivTime.minutesLeftInSlot(now.secondsIntoSlot)
@@ -897,7 +997,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = statusCategoryLabel(s, code),
+                        text = statusFullLabel(s, code),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = visual.onContainer,
@@ -1113,8 +1213,11 @@ private fun FreshnessRow(data: AppData, dataState: DataState) {
 private fun DaySummaryCard(
     day: DayData,
     onMinutes: Int,
-    offMinutes: Int,
+    possibleMinutes: Int,
     probablyMinutes: Int,
+    offMinutes: Int,
+    sureOffMinutes: Int,
+    uncertainMinutes: Int,
 ) {
     val s = LocalAppStrings.current
     EnergyCard {
@@ -1141,33 +1244,51 @@ private fun DaySummaryCard(
         }
         Spacer(Modifier.height(12.dp))
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackMetrics = LocalDensity.current.fontScale >= 1.3f || maxWidth < 260.dp
+            val stackMetrics = LocalDensity.current.fontScale >= 1.3f || maxWidth < 300.dp
             if (stackMetrics) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SummaryMetricRow(s.metricOn, onMinutes, Statuses.ON)
-                    SummaryMetricRow(s.metricOff, offMinutes, Statuses.OFF)
-                    SummaryMetricRow(s.metricProbably, probablyMinutes, Statuses.PROBABLY_OFF)
+                    SummaryMetricRow(statusFullLabel(s, Statuses.ON), onMinutes, Statuses.ON)
+                    SummaryMetricRow(statusFullLabel(s, Statuses.POSSIBLE_OUTAGE), possibleMinutes, Statuses.POSSIBLE_OUTAGE)
+                    SummaryMetricRow(statusFullLabel(s, Statuses.PROBABLY_OFF), probablyMinutes, Statuses.PROBABLY_OFF)
+                    SummaryMetricRow(statusFullLabel(s, Statuses.OFF), offMinutes, Statuses.OFF)
+                    SummaryMetricRow(statusFullLabel(s, Statuses.SURE_OFF), sureOffMinutes, Statuses.SURE_OFF)
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SummaryMetric(
-                        label = s.metricOn,
-                        minutes = onMinutes,
-                        code = Statuses.ON,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SummaryMetric(
-                        label = s.metricOff,
-                        minutes = offMinutes,
-                        code = Statuses.OFF,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SummaryMetric(
-                        label = s.metricProbably,
-                        minutes = probablyMinutes,
-                        code = Statuses.PROBABLY_OFF,
-                        modifier = Modifier.weight(1f),
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SummaryMetric(
+                            label = statusShortLabel(s, Statuses.ON),
+                            minutes = onMinutes,
+                            code = Statuses.ON,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SummaryMetric(
+                            label = statusShortLabel(s, Statuses.POSSIBLE_OUTAGE),
+                            minutes = possibleMinutes,
+                            code = Statuses.POSSIBLE_OUTAGE,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SummaryMetric(
+                            label = statusShortLabel(s, Statuses.PROBABLY_OFF),
+                            minutes = probablyMinutes,
+                            code = Statuses.PROBABLY_OFF,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SummaryMetric(
+                            label = statusShortLabel(s, Statuses.OFF),
+                            minutes = offMinutes,
+                            code = Statuses.OFF,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SummaryMetric(
+                            label = statusShortLabel(s, Statuses.SURE_OFF),
+                            minutes = sureOffMinutes,
+                            code = Statuses.SURE_OFF,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -1185,10 +1306,10 @@ private fun DaySummaryCard(
                 MsIcon(R.drawable.ic_ms_info, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = if (probablyMinutes > 0) {
+                    text = if (uncertainMinutes > 0) {
                         s.summaryRange(
                             KyivTime.formatDuration(onMinutes, s),
-                            KyivTime.formatDuration(onMinutes + probablyMinutes, s),
+                            KyivTime.formatDuration(onMinutes + uncertainMinutes, s),
                         )
                     } else {
                         s.summaryNoUncertainty(KyivTime.formatDuration(onMinutes, s))
@@ -1266,11 +1387,7 @@ private fun SummaryMetric(label: String, minutes: Int, code: String, modifier: M
     }
 }
 
-private fun windowLabel(s: AppStrings, span: StatusSpan): String = when (span.category) {
-    StatusCategory.ON -> s.statusCatOn
-    StatusCategory.PROBABLY -> s.statusCatProbably
-    StatusCategory.OFF -> if (span.rawCode == Statuses.SURE_OFF) s.statusFullSureOff else s.statusCatOff
-}
+private fun windowLabel(s: AppStrings, span: StatusSpan): String = statusFullLabel(s, span.rawCode)
 
 @Composable
 private fun WindowRow(span: StatusSpan, isNow: Boolean) {

@@ -28,7 +28,9 @@ import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
+import ua.mk.energy.app.core.statusNextLabel
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.data.UserPrefs
 import ua.mk.energy.app.i18n.AppStrings
@@ -278,14 +280,17 @@ private fun buildSnapshot(
     val slotIndex = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
     val code = statuses.getOrNull(slotIndex) ?: Statuses.ON
     val category = statusCategory(code)
-    val statusLabel = statusCategoryLabel(s, code)
-    val label = when (category) {
-        StatusCategory.ON -> s.raw(R.string.tile_label_on, queue.name)
-        StatusCategory.PROBABLY -> s.raw(R.string.tile_label_probably, queue.name)
-        StatusCategory.OFF -> s.raw(R.string.tile_label_off, queue.name)
+    val displayKey = statusKey(code)
+    val statusLabel = statusFullLabel(s, code)
+    val label = when (displayKey) {
+        Statuses.ON -> s.raw(R.string.tile_label_on, queue.name)
+        Statuses.POSSIBLE_OUTAGE -> s.raw(R.string.tile_label_possible, queue.name)
+        Statuses.PROBABLY_OFF -> s.raw(R.string.tile_label_probably_switching, queue.name)
+        Statuses.SURE_OFF -> s.raw(R.string.tile_label_sure_off, queue.name)
+        else -> s.raw(R.string.tile_label_off, queue.name)
     }
     val nextIndex = ((slotIndex + 1) until Statuses.SLOT_COUNT).firstOrNull { index ->
-        statusCategory(statuses.getOrNull(index) ?: Statuses.ON) != category
+        statusKey(statuses.getOrNull(index) ?: Statuses.ON) != displayKey
     }
     val subtitle = if (nextIndex != null) {
         val nextCode = statuses.getOrNull(nextIndex) ?: Statuses.ON
@@ -295,7 +300,7 @@ private fun buildSnapshot(
             R.string.tile_subtitle_next,
             profileName,
             now.currentSlotRange,
-            "$nextTime — ${statusCategoryLabel(s, nextCode)}",
+            "$nextTime — ${statusNextLabel(s, nextCode)}",
         )
     } else {
         s.raw(R.string.tile_subtitle, profileName, now.currentSlotRange)

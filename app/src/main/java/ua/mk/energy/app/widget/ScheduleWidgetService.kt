@@ -13,6 +13,7 @@ import ua.mk.energy.app.R
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
+import ua.mk.energy.app.core.statusKey
 
 /**
  * Backs the schedule widget's grid with 48 half-hour cells: 12 columns x 4 rows,
@@ -123,24 +124,32 @@ private class ScheduleViewsFactory(
     }
 }
 
-private fun plateRes(code: String, light: Boolean): Int = if (light) {
-    when (code) {
-        Statuses.ON -> R.drawable.widget_cell_on_light
-        Statuses.PROBABLY_OFF -> R.drawable.widget_cell_probably_light
-        Statuses.SURE_OFF -> R.drawable.widget_cell_sure_off_light
-        else -> R.drawable.widget_cell_off_light
-    }
-} else {
-    when (code) {
-        Statuses.ON -> R.drawable.widget_cell_on
-        Statuses.PROBABLY_OFF -> R.drawable.widget_cell_probably
-        Statuses.SURE_OFF -> R.drawable.widget_cell_sure_off
-        else -> R.drawable.widget_cell_off
+private fun plateRes(code: String, light: Boolean): Int {
+    val key = statusKey(code)
+    return if (light) {
+        when (key) {
+            Statuses.ON -> R.drawable.widget_cell_on_light
+            Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_cell_possible_light
+            Statuses.PROBABLY_OFF -> R.drawable.widget_cell_probably_light
+            Statuses.SURE_OFF -> R.drawable.widget_cell_sure_off_light
+            else -> R.drawable.widget_cell_off_light
+        }
+    } else {
+        when (key) {
+            Statuses.ON -> R.drawable.widget_cell_on
+            Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_cell_possible
+            Statuses.PROBABLY_OFF -> R.drawable.widget_cell_probably
+            Statuses.SURE_OFF -> R.drawable.widget_cell_sure_off
+            else -> R.drawable.widget_cell_off
+        }
     }
 }
 
-private fun cellIconRes(code: String, light: Boolean): Int = when (statusCategory(code)) {
-    StatusCategory.ON -> if (light) R.drawable.widget_ic_lightbulb_green_dark else R.drawable.widget_ic_lightbulb_green
-    StatusCategory.PROBABLY -> if (light) R.drawable.widget_ic_question_amber_dark else R.drawable.widget_ic_question_amber
-    StatusCategory.OFF -> if (light) R.drawable.widget_ic_power_red_dark else R.drawable.widget_ic_power_red
+private fun cellIconRes(code: String, light: Boolean): Int = when (statusKey(code)) {
+    Statuses.ON -> if (light) R.drawable.widget_ic_lightbulb_green_dark else R.drawable.widget_ic_lightbulb_green
+    Statuses.POSSIBLE_OUTAGE ->
+        if (light) R.drawable.widget_ic_question_amber_dark else R.drawable.widget_ic_question_amber
+    Statuses.PROBABLY_OFF ->
+        if (light) R.drawable.widget_ic_swap_amber_dark else R.drawable.widget_ic_swap_amber
+    else -> if (light) R.drawable.widget_ic_power_red_dark else R.drawable.widget_ic_power_red
 }

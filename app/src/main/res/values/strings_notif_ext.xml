@@ -10,20 +10,20 @@
     <string name="ne_change_removed_outage">Скасовано відключення: %1$s</string>
     <string name="ne_change_added_uncertainty">Додано можливе відключення: %1$s</string>
     <string name="ne_change_removed_uncertainty">Прибрано можливе відключення: %1$s</string>
-    <string name="ne_change_uncertainty_to_outage">Можливе відключення стало плановим: %1$s</string>
-    <string name="ne_change_outage_to_uncertainty">Планове відключення стало можливим: %1$s</string>
+    <string name="ne_change_uncertainty_to_outage">Можливе відключення стало відключенням: %1$s</string>
+    <string name="ne_change_outage_to_uncertainty">Відключення стало можливим: %1$s</string>
     <string name="ne_change_detail">Уточнено статус: %1$s</string>
     <string name="ne_change_more">Ще змін: %1$d</string>
 
     <string name="ne_restore_title">Світло повернулося</string>
     <string name="ne_restore_body">%1$s · черга %2$s, слот %3$s. Світло є за графіком.\n%4$s</string>
-    <string name="ne_uncertainty_title">Можливе відключення</string>
-    <string name="ne_uncertainty_body">%1$s · черга %2$s, слот %3$s. Статус невизначений: світло може зникнути.\n%4$s</string>
+    <string name="ne_uncertainty_title">Невизначений статус</string>
+    <string name="ne_uncertainty_body">%1$s · черга %2$s, слот %3$s. Статус невизначений: відключення можливе або відбувається заживлення/знеструмлення.\n%4$s</string>
     <string name="ne_outage_start_title">Світло зникло</string>
     <string name="ne_outage_start_body">%1$s · черга %2$s. Відключення триває: %3$s.\nНаступне включення: %4$s</string>
 
     <string name="ne_warn_title">Світло зникне через %1$d хв</string>
-    <string name="ne_warn_body">%1$s · черга %2$s\nПланове відключення: %3$s\nНаступне включення: %4$s</string>
+    <string name="ne_warn_body">%1$s · черга %2$s\nПрогнозоване відключення: %3$s\nНаступне включення: %4$s</string>
 
     <string name="ne_monitor_title">Energy MK · моніторинг</string>
     <string name="ne_monitor_placeholder">Оновлюємо дані графіка…</string>

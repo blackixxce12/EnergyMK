@@ -59,6 +59,7 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusShortLabel
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
 import ua.mk.energy.app.ui.theme.LocalEnergyStatusColors
@@ -95,9 +96,10 @@ data class StatusVisual(
 fun statusVisual(code: String): StatusVisual {
     val c = LocalEnergyStatusColors.current
     val s = LocalAppStrings.current
-    val label = statusFullLabel(s, code)
-    val shortLabel = statusShortLabel(s, code)
-    return when (code) {
+    val key = statusKey(code)
+    val label = statusFullLabel(s, key)
+    val shortLabel = statusShortLabel(s, key)
+    return when (key) {
         Statuses.ON -> StatusVisual(
             accent = c.on,
             container = c.onContainer,
@@ -107,19 +109,28 @@ fun statusVisual(code: String): StatusVisual {
             label = label,
             shortLabel = shortLabel,
         )
-        Statuses.PROBABLY_OFF -> StatusVisual(
-            accent = c.probably,
-            container = c.probablyContainer,
-            onContainer = c.onProbablyContainer,
+        Statuses.POSSIBLE_OUTAGE -> StatusVisual(
+            accent = c.possible,
+            container = c.possibleContainer,
+            onContainer = c.onPossibleContainer,
             onAccent = c.onAccent,
             icon = R.drawable.ic_ms_question_mark,
             label = label,
             shortLabel = shortLabel,
         )
+        Statuses.PROBABLY_OFF -> StatusVisual(
+            accent = c.probably,
+            container = c.probablyContainer,
+            onContainer = c.onProbablyContainer,
+            onAccent = c.onAccent,
+            icon = R.drawable.ic_ms_swap_horiz,
+            label = label,
+            shortLabel = shortLabel,
+        )
         Statuses.SURE_OFF -> StatusVisual(
             accent = c.sureOff,
-            container = c.offContainer,
-            onContainer = c.onOffContainer,
+            container = c.sureOffContainer,
+            onContainer = c.onSureOffContainer,
             onAccent = c.onAccent,
             icon = R.drawable.ic_ms_power_off,
             label = label,
@@ -137,7 +148,10 @@ fun statusVisual(code: String): StatusVisual {
     }
 }
 
-/** Visual for a three-way category: ON, PROBABLY_OFF, or confirmed outage. */
+/**
+ * Visual for a three-way aggregate category used by charts/summaries:
+ * ON; PROBABLY (possible outage + switching); OFF (forecast + additional).
+ */
 @Composable
 @ReadOnlyComposable
 fun categoryVisual(code: String): StatusVisual {
@@ -283,8 +297,10 @@ fun StatusLegend(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LegendItem(Statuses.ON, s.legendOn)
+        LegendItem(Statuses.POSSIBLE_OUTAGE, s.legendPossible)
         LegendItem(Statuses.PROBABLY_OFF, s.legendProbably)
         LegendItem(Statuses.OFF, s.legendOff)
+        LegendItem(Statuses.SURE_OFF, s.legendSureOff)
     }
 }
 

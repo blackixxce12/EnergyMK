@@ -15,7 +15,9 @@ import ua.mk.energy.app.R
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.statusCategory
-import ua.mk.energy.app.core.statusCategoryLabel
+import ua.mk.energy.app.core.statusFullLabel
+import ua.mk.energy.app.core.statusKey
+import ua.mk.energy.app.core.statusShortLabel
 import ua.mk.energy.app.notifications.EnergyNotifications
 import ua.mk.energy.app.ui.util.KyivTime
 
@@ -103,11 +105,12 @@ internal object WidgetRenderer {
                 val statuses = state.statuses.orEmpty()
                 val code = statuses.getOrElse(state.now.slotIndex) { Statuses.ON }
                 val category = statusCategory(code)
+                val displayKey = statusKey(code)
 
                 views.setViewVisibility(R.id.widget_status_active, View.VISIBLE)
-                views.setImageViewResource(R.id.widget_status_badge_plate, badgePlateRes(category))
-                views.setImageViewResource(R.id.widget_status_badge_icon, badgeIconRes(category))
-                views.setTextViewText(R.id.widget_status_label, statusCategoryLabel(s, code))
+                views.setImageViewResource(R.id.widget_status_badge_plate, badgePlateRes(displayKey))
+                views.setImageViewResource(R.id.widget_status_badge_icon, badgeIconRes(displayKey))
+                views.setTextViewText(R.id.widget_status_label, statusFullLabel(s, code))
                 val minutesLeft = KyivTime.minutesLeftInSlot(state.now.secondsIntoSlot)
                 views.setTextViewText(
                     R.id.widget_status_subtitle,
@@ -290,9 +293,11 @@ internal object WidgetRenderer {
                     KyivTime.formatDuration(probablyMinutes, s),
                 )
 
-                views.setTextViewText(R.id.widget_legend_on, s.legendOn)
-                views.setTextViewText(R.id.widget_legend_probably, s.legendProbably)
-                views.setTextViewText(R.id.widget_legend_off, s.legendOff)
+                views.setTextViewText(R.id.widget_legend_on, statusShortLabel(s, Statuses.ON))
+                views.setTextViewText(R.id.widget_legend_possible, statusShortLabel(s, Statuses.POSSIBLE_OUTAGE))
+                views.setTextViewText(R.id.widget_legend_probably, statusShortLabel(s, Statuses.PROBABLY_OFF))
+                views.setTextViewText(R.id.widget_legend_off, statusShortLabel(s, Statuses.OFF))
+                views.setTextViewText(R.id.widget_legend_sure_off, statusShortLabel(s, Statuses.SURE_OFF))
 
                 // The grid is backed by ScheduleWidgetService. The 2-argument overload is the
                 // stable public API for API 26+; per-instance intents are told apart by their
@@ -398,8 +403,10 @@ internal object WidgetRenderer {
         )
 
         views.setTextColor(R.id.widget_legend_on, secondary)
+        views.setTextColor(R.id.widget_legend_possible, secondary)
         views.setTextColor(R.id.widget_legend_probably, secondary)
         views.setTextColor(R.id.widget_legend_off, secondary)
+        views.setTextColor(R.id.widget_legend_sure_off, secondary)
 
         views.setTextColor(R.id.widget_empty_title, primary)
         views.setTextColor(R.id.widget_empty_text, secondary)
@@ -428,16 +435,19 @@ internal object WidgetRenderer {
     // Resources & intents
     // -----------------------------------------------------------------------
 
-    private fun badgePlateRes(category: StatusCategory): Int = when (category) {
-        StatusCategory.ON -> R.drawable.widget_badge_on
-        StatusCategory.PROBABLY -> R.drawable.widget_badge_probably
-        StatusCategory.OFF -> R.drawable.widget_badge_off
+    private fun badgePlateRes(displayKey: String): Int = when (displayKey) {
+        Statuses.ON -> R.drawable.widget_badge_on
+        Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_badge_possible
+        Statuses.PROBABLY_OFF -> R.drawable.widget_badge_probably
+        Statuses.SURE_OFF -> R.drawable.widget_badge_sure_off
+        else -> R.drawable.widget_badge_off
     }
 
-    private fun badgeIconRes(category: StatusCategory): Int = when (category) {
-        StatusCategory.ON -> R.drawable.widget_ic_lightbulb_navy
-        StatusCategory.PROBABLY -> R.drawable.widget_ic_question_navy
-        StatusCategory.OFF -> R.drawable.widget_ic_power_navy
+    private fun badgeIconRes(displayKey: String): Int = when (displayKey) {
+        Statuses.ON -> R.drawable.widget_ic_lightbulb_navy
+        Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_ic_question_navy
+        Statuses.PROBABLY_OFF -> R.drawable.widget_ic_swap_navy
+        else -> R.drawable.widget_ic_power_navy
     }
 
     private fun openAppIntent(context: Context, profileId: String): Intent =

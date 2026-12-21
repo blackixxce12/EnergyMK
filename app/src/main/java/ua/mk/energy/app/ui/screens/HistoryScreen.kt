@@ -92,6 +92,7 @@ import ua.mk.energy.app.ui.components.QueueBadge
 import ua.mk.energy.app.ui.components.SectionHeader
 import ua.mk.energy.app.ui.components.StatusLegend
 import ua.mk.energy.app.ui.components.categoryVisual
+import ua.mk.energy.app.ui.components.statusVisual
 import ua.mk.energy.app.ui.components.dayBlocks
 import ua.mk.energy.app.ui.components.rememberExpandedSheetState
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
@@ -1409,7 +1410,7 @@ private fun HistorySlotCell(
     modifier: Modifier = Modifier,
 ) {
     val s = LocalAppStrings.current
-    val visual = categoryVisual(code)
+    val visual = statusVisual(code)
     val shape = RoundedCornerShape(10.dp)
     val slot = timeSeries.getOrNull(index)
     val start = slot?.start?.takeIf { it.isNotBlank() }

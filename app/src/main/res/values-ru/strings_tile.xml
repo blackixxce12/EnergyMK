@@ -3,8 +3,10 @@
     <!-- 1.1.0 Quick Settings tile (prefix tile_). -->
     <string name="tile_label">Energy MK</string>
     <string name="tile_label_on">Свет · %1$s</string>
-    <string name="tile_label_probably">Возможно · %1$s</string>
-    <string name="tile_label_off">Без света · %1$s</string>
+    <string name="tile_label_possible">Возможно · %1$s</string>
+    <string name="tile_label_probably_switching">Вкл./откл. · %1$s</string>
+    <string name="tile_label_sure_off">Дополн. · %1$s</string>
+    <string name="tile_label_off">Прогноз. · %1$s</string>
     <string name="tile_label_no_data">Нет данных</string>
     <string name="tile_label_no_schedule">Нет графика</string>
     <string name="tile_label_non_sub">Нет подочереди</string>

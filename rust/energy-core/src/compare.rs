@@ -1,13 +1,14 @@
 //! Comparing two to four outage queues for one Kyiv calendar day.
 //!
-//! Categories (see [`crate::model::Status`]):
+//! Aggregate categories (see [`crate::model::Status::category`]):
 //! * `ON` — guaranteed power;
-//! * `OFF` / `SURE_OFF` — confirmed outage;
-//! * `PROBABLY_OFF` — uncertain.
+//! * `OFF` / `SURE_OFF` — confirmed/forecast outage;
+//! * `POSSIBLE_OUTAGE` / `PROBABLY_OFF` — uncertain (possible outage or
+//!   energization/de-energization switching).
 //!
 //! A pairwise difference is counted as *clear* only for `ON` vs confirmed
-//! `OFF`. Every slot involving `PROBABLY_OFF` is counted as *uncertain* so the
-//! comparison never claims a guaranteed advantage the schedule does not give.
+//! `OFF`. Every slot involving an uncertain status is counted as *uncertain* so
+//! the comparison never claims a guaranteed advantage the schedule does not give.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;

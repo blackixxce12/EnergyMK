@@ -82,7 +82,7 @@
     <string name="prof_rules_warn_title">Попередження перед відключенням</string>
     <string name="prof_rules_warn_off">Вимк</string>
     <string name="prof_rules_warn_minutes">%1$d хв</string>
-    <string name="prof_rules_warn_helper">Попередження надсилається перед плановим відключенням, коли графік на сьогодні вже опубліковано.</string>
+    <string name="prof_rules_warn_helper">Попередження надсилається перед відключенням за графіком, коли графік на сьогодні вже опубліковано.</string>
     <string name="prof_rules_outage_start_title">Початок відключення</string>
     <string name="prof_rules_outage_start_sub">Коли за графіком починається відключення</string>
     <string name="prof_rules_restore_title">Відновлення електропостачання</string>

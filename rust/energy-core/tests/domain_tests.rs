@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use energy_core::compare::{compare, CompareResult};
 use energy_core::domain::{build_app_data, parse_utc};
-use energy_core::model::{AppData, Status, SLOT_COUNT};
+use energy_core::model::{AppData, Status, StatusCategory, SLOT_COUNT};
 use serde_json::{json, Value};
 
 fn utc(s: &str) -> DateTime<Utc> {
@@ -617,28 +617,78 @@ fn reference_fetched_at_survives_partial_refresh_metadata() {
 
 #[test]
 fn app_version_matches_package_version() {
-    assert_eq!(energy_core::APP_VERSION, "1.2.0");
+    assert_eq!(energy_core::APP_VERSION, "1.3.0");
 }
 
 #[test]
-fn possible_outage_status_maps_to_probably_off_without_unknown_warning() {
+fn possible_outage_status_maps_to_distinct_possible_outage_without_warning() {
     let schedules = json!([{
         "id": 229,
         "from": "2026-12-19T22:00:00.000000Z",
         "series": [
             entry(27, 1, "POSSIBLE_OUTAGE"),
-            entry(27, 2, "POSSIBLE_OUTAGE")
+            entry(27, 2, "PROBABLY_OFF"),
+            entry(27, 3, "OFF"),
+            entry(27, 4, "SURE_OFF"),
+            entry(27, 5, "ENABLE")
         ]
     }]);
     let data = build_with(schedules, "2026-12-20T09:00:00Z");
-    assert_eq!(status_of(&data, "2026-12-20", "6.2", 0), Status::ProbablyOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 0), Status::PossibleOutage);
     assert_eq!(status_of(&data, "2026-12-20", "6.2", 1), Status::ProbablyOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 2), Status::Off);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 3), Status::SureOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 4), Status::On);
+    assert_eq!(Status::PossibleOutage.category(), StatusCategory::Probably);
+    assert_eq!(Status::ProbablyOff.category(), StatusCategory::Probably);
+    assert_eq!(Status::Off.category(), StatusCategory::Off);
+    assert_eq!(Status::SureOff.category(), StatusCategory::Off);
+    assert_eq!(Status::On.category(), StatusCategory::On);
     assert!(
         data.warnings.iter().all(|w| !w.contains("POSSIBLE_OUTAGE")),
         "POSSIBLE_OUTAGE must not be reported as unknown: {:?}",
         data.warnings
     );
-    assert_eq!(status_of(&data, "2026-12-20", "6.2", 2), Status::On);
+    // Canonical JSON uses the exact five-state codes.
+    let json = serde_json::to_value(&data).unwrap();
+    let statuses: Vec<&str> = json["days"][0]["queues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["queue_name"] == "6.2")
+        .unwrap()["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(5)
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        vec!["POSSIBLE_OUTAGE", "PROBABLY_OFF", "OFF", "SURE_OFF", "ON"]
+    );
+}
+
+#[test]
+fn merge_preserves_five_statuses_with_sure_off_sticky() {
+    let schedules = json!([{
+        "id": 1,
+        "from": "2026-12-19T22:00:00.000000Z",
+        "series": [
+            entry(27, 1, "POSSIBLE_OUTAGE"),
+            entry(27, 1, "PROBABLY_OFF"),
+            entry(27, 2, "SURE_OFF"),
+            entry(27, 2, "OFF"),
+            entry(27, 3, "OFF"),
+            entry(27, 3, "SURE_OFF")
+        ]
+    }]);
+    let data = build_with(schedules, "2026-12-20T09:00:00Z");
+    // Non-sticky duplicates: the last entry wins.
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 0), Status::ProbablyOff);
+    // SURE_OFF is never overwritten by a later entry.
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 1), Status::SureOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 2), Status::SureOff);
 }
 
 #[test]
