@@ -80,6 +80,8 @@ import ua.mk.energy.app.core.NotificationRules
 import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.Statuses
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusNextLabel
@@ -572,9 +574,12 @@ private fun ProfileLiveStatus(
                 val statuses = remember(today, queue.id) { today.statusesFor(queue.id) }
                 val slotIndex = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
                 val code = statuses.getOrElse(slotIndex) { Statuses.ON }
-                val slotRange = data.timeSeries.getOrNull(slotIndex)
-                    ?.let { "${it.start}–${it.end}" }
-                    ?: now.currentSlotRange
+                val slot = data.timeSeries.getOrNull(slotIndex)
+                val slotRange = if (slot != null) {
+                    "${normalizedSlotStart(slotIndex, slot.start)}–${normalizedSlotEnd(slotIndex, slot.end)}"
+                } else {
+                    now.currentSlotRange
+                }
                 val nextText = remember(statuses, slotIndex, data.timeSeries, s) {
                     val currentStatus = statusKey(statuses.getOrElse(slotIndex) { Statuses.ON })
                     var nextIndex = -1
@@ -587,8 +592,7 @@ private fun ProfileLiveStatus(
                     if (nextIndex < 0) {
                         s.raw(R.string.prof_status_no_more_changes)
                     } else {
-                        val nextStart = data.timeSeries.getOrNull(nextIndex)?.start
-                            ?: KyivTime.formatMinutesOfDay(nextIndex * Statuses.SLOT_MINUTES)
+                        val nextStart = normalizedSlotStart(nextIndex, data.timeSeries.getOrNull(nextIndex)?.start)
                         s.raw(
                             R.string.prof_status_next,
                             nextStart,

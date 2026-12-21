@@ -21,7 +21,8 @@
     <string name="expdata_diff_removed_uncertainty">Прибрано невизначеність: %1$s</string>
     <string name="expdata_diff_uncertainty_to_outage">Невизначеність → відключення: %1$s</string>
     <string name="expdata_diff_outage_to_uncertainty">Відключення → невизначеність: %1$s</string>
-    <string name="expdata_diff_detail_changed">Уточнено статус: %1$s</string>
+    <!-- %1$s slot ranges, %2$s previous official status, %3$s new official status -->
+    <string name="expdata_diff_detail_changed">Уточнено статус: %1$s — %2$s → %3$s</string>
     <!-- %1$d number of hidden change lines -->
     <string name="expdata_diff_more">Ще змін: %1$d</string>
 

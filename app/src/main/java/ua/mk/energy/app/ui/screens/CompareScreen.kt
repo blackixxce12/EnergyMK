@@ -74,7 +74,9 @@ import ua.mk.energy.app.core.CompareResult
 import ua.mk.energy.app.core.CompareWindow
 import ua.mk.energy.app.core.PairwiseStats
 import ua.mk.energy.app.core.QueueStats
+import ua.mk.energy.app.core.SlotComparison
 import ua.mk.energy.app.core.Statuses
+import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.ui.EnergyViewModel
 import ua.mk.energy.app.ui.i18n.LocalAppStrings
@@ -1149,12 +1151,29 @@ private fun PairLegendDot(color: Color, text: String) {
 // Differences and uncertainty
 // ---------------------------------------------------------------------------
 
+private fun slotRawMatches(slot: SlotComparison): Boolean =
+    slot.statuses.map { statusKey(it.status) }.distinct().size <= 1
+
+private fun windowRawMatches(window: CompareWindow, result: CompareResult): Boolean {
+    if (window.slotCount <= 0) return true
+    val end = minOf(window.endIndex, result.slots.lastIndex)
+    if (window.startIndex > end) return true
+    for (index in window.startIndex..end) {
+        if (!slotRawMatches(result.slots[index])) return false
+    }
+    return true
+}
+
 @Composable
 private fun DifferencesSection(result: CompareResult) {
     val s = LocalAppStrings.current
-    val notable = remember(result.windows) { result.windows.filter { it.kind != "all_on" && it.kind != "all_off" } }
-    val matches = remember(result.windows) { result.windows.filter { it.kind == "all_on" || it.kind == "all_off" } }
-    val agreeSlots = remember(result.slots) { result.slots.count { it.kind == "all_on" || it.kind == "all_off" } }
+    val notable = remember(result.windows, result.slots) {
+        result.windows.filter { !windowRawMatches(it, result) }
+    }
+    val matches = remember(result.windows, result.slots) {
+        result.windows.filter { windowRawMatches(it, result) }
+    }
+    val agreeSlots = remember(result.slots) { result.slots.count { slotRawMatches(it) } }
     val agreePercent = if (result.slots.isNotEmpty()) (agreeSlots * 100.0 / result.slots.size).roundToInt() else 0
     var showMatches by rememberSaveable(result.date) { mutableStateOf(false) }
 
@@ -1217,7 +1236,17 @@ private fun DifferencesSection(result: CompareResult) {
             if (showMatches) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     matches.forEach { w ->
-                        val visual = categoryVisual(if (w.kind == "all_on") Statuses.ON else Statuses.OFF)
+                        val matchCode = when (w.kind) {
+                            "all_on" -> Statuses.ON
+                            "all_probably" -> Statuses.PROBABLY_OFF
+                            else -> Statuses.OFF
+                        }
+                        val matchLabel = when (w.kind) {
+                            "all_on" -> s.categoryLongOn
+                            "all_probably" -> s.categoryLongProbably
+                            else -> s.categoryLongOff
+                        }
+                        val visual = categoryVisual(matchCode)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
@@ -1234,7 +1263,7 @@ private fun DifferencesSection(result: CompareResult) {
                                     w.start,
                                     w.end,
                                     s.slotsCount(w.slotCount),
-                                    if (w.kind == "all_on") s.categoryLongOn else s.categoryLongOff,
+                                    matchLabel,
                                 ),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1269,6 +1298,12 @@ private fun DifferenceCard(window: CompareWindow, result: CompareResult) {
             kindIcon = R.drawable.ic_ms_question_mark
             kindContainer = colors.probablyContainer
             kindContent = colors.onProbablyContainer
+        }
+        "all_off" -> {
+            kindLabel = s.categoryLongOff
+            kindIcon = R.drawable.ic_ms_power_off
+            kindContainer = colors.offContainer
+            kindContent = colors.onOffContainer
         }
         else -> {
             kindLabel = s.kindUncertainty

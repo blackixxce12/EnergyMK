@@ -410,6 +410,42 @@ class HistoryDiffTest {
     }
 
     @Test
+    fun changeSummaryRanges_splitsDetailChangedByBeforeAfterPair() {
+        val before = version(
+            slots(2 to Statuses.OFF, 3 to Statuses.OFF, 4 to Statuses.PROBABLY_OFF),
+            id = 1L,
+        )
+        val after = version(
+            slots(2 to Statuses.SURE_OFF, 3 to Statuses.SURE_OFF, 4 to Statuses.POSSIBLE_OUTAGE),
+            id = 2L,
+        )
+        val ranges = changeSummaryRanges(diffVersions(before, after))
+        assertEquals(2, ranges.size)
+        assertEquals(Statuses.OFF, ranges[0].before)
+        assertEquals(Statuses.SURE_OFF, ranges[0].after)
+        assertEquals("01:00", ranges[0].start)
+        assertEquals("02:00", ranges[0].end)
+        assertEquals(Statuses.PROBABLY_OFF, ranges[1].before)
+        assertEquals(Statuses.POSSIBLE_OUTAGE, ranges[1].after)
+        assertEquals("02:00", ranges[1].start)
+        assertEquals("02:30", ranges[1].end)
+    }
+
+    @Test
+    fun diffVersions_usesLiveSeriesEvenIfLastEndIs0000() {
+        val series = List(Statuses.SLOT_COUNT) { i ->
+            TimeSlot(
+                id = (i + 1).toLong(),
+                start = formattedTime(i, end = false),
+                end = if (i == Statuses.SLOT_COUNT - 1) "00:00" else formattedTime(i, end = true),
+            )
+        }
+        val diff = diffVersions(version(slots(), id = 1L), version(slots(), id = 2L), series)
+        assertEquals("23:30", diff.slots[47].start)
+        assertEquals("24:00", diff.slots[47].end)
+    }
+
+    @Test
     fun scheduleVersion_defaultsAndCopy() {
         val v = ScheduleVersion(
             id = 7L,

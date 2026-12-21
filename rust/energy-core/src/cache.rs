@@ -91,6 +91,12 @@ pub fn load_cache(cache_dir: &str) -> Result<AppData, String> {
     {
         return Err("Сохранённые данные повреждены или неполны.".to_string());
     }
+    let mut data = data;
+    if let Some(last) = data.time_series.last_mut() {
+        if last.end == "00:00" || last.end == "24:00" {
+            last.end = "24:00".to_string();
+        }
+    }
     Ok(data)
 }
 

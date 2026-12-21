@@ -52,10 +52,10 @@
     <string name="hist_diff_what_changed">Что изменилось</string>
     <string name="hist_diff_added_outage">+ отключение: %1$s · %2$s</string>
     <string name="hist_diff_removed_outage">− отключение: %1$s · %2$s</string>
-    <string name="hist_diff_added_uncertainty">+ «возможно»: %1$s · %2$s</string>
-    <string name="hist_diff_removed_uncertainty">− «возможно»: %1$s · %2$s</string>
-    <string name="hist_diff_uncertainty_to_outage">«возможно» → отключение: %1$s · %2$s</string>
-    <string name="hist_diff_outage_to_uncertainty">отключение → «возможно»: %1$s · %2$s</string>
+    <string name="hist_diff_added_uncertainty">+ неопределённость: %1$s · %2$s</string>
+    <string name="hist_diff_removed_uncertainty">− неопределённость: %1$s · %2$s</string>
+    <string name="hist_diff_uncertainty_to_outage">неопределённость → отключение: %1$s · %2$s</string>
+    <string name="hist_diff_outage_to_uncertainty">отключение → неопределённость: %1$s · %2$s</string>
     <string name="hist_diff_detail_changed">уточнено: %1$s · %2$s</string>
     <string name="hist_diff_group_meta">%1$s · %2$s · %3$s</string>
     <string name="hist_diff_before_after">%1$s → %2$s</string>
@@ -63,10 +63,10 @@
     <!-- Diff kind labels -->
     <string name="hist_kind_added_outage">Добавлено отключение</string>
     <string name="hist_kind_removed_outage">Отключение отменено</string>
-    <string name="hist_kind_added_uncertainty">Добавлено «возможно»</string>
-    <string name="hist_kind_removed_uncertainty">Убрано «возможно»</string>
-    <string name="hist_kind_uncertainty_to_outage">«Возможно» → отключение</string>
-    <string name="hist_kind_outage_to_uncertainty">Отключение → «возможно»</string>
+    <string name="hist_kind_added_uncertainty">Добавлена неопределённость</string>
+    <string name="hist_kind_removed_uncertainty">Убрана неопределённость</string>
+    <string name="hist_kind_uncertainty_to_outage">Неопределённость → отключение</string>
+    <string name="hist_kind_outage_to_uncertainty">Отключение → неопределённость</string>
     <string name="hist_kind_detail_changed">Уточнён статус</string>
 
     <!-- Version picker sheet -->
@@ -83,10 +83,12 @@
     <string name="hist_timeline_initial_desc">Первый сохранённый снимок графика</string>
     <string name="hist_timeline_no_changes">Статусы не изменились (обновлены сопутствующие данные)</string>
     <string name="hist_timeline_group">%1$s: %2$s (%3$s)</string>
+    <string name="hist_timeline_group_detail">%1$s: %2$s (%3$s) — %4$s → %5$s</string>
+    <string name="hist_legacy_note">Некоторые сохранённые снимки созданы до 1.3.0: тогда «Отключение возможно» и «Подача/снятие напряжения» хранились как один статус, поэтому старые слоты с подписью «Подача/снятие напряжения» могут быть неточными.</string>
     <string name="hist_timeline_a11y">%1$s, %2$s. %3$s. Нажмите, чтобы выбрать для сравнения</string>
     <string name="hist_counts_light">Свет: %1$s</string>
     <string name="hist_counts_off">Отключение: %1$s</string>
-    <string name="hist_counts_probably">Возможно: %1$s</string>
+    <string name="hist_counts_probably">Неопределённость: %1$s</string>
 
     <!-- Footer -->
     <string name="hist_footer_title">Как работает история</string>

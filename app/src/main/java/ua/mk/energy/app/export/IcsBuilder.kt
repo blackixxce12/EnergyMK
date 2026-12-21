@@ -15,8 +15,10 @@ import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.kyivSlotBoundaryInstant
 import ua.mk.energy.app.core.queueById
 import ua.mk.energy.app.core.statusCategory
+import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.history.ScheduleVersion
@@ -93,7 +95,14 @@ data class CalendarStrings(
     val moreChangesLabel: String,
     /** Optional suffix for probable slots (reserved, currently unused). */
     val probableSuffix: String = "",
+    /** Official five-state labels keyed by canonical code; defaults to the code itself. */
+    val statusLabels: Map<String, String> = emptyMap(),
 )
+
+private fun CalendarStrings.statusLabel(code: String): String {
+    val key = statusKey(code)
+    return statusLabels[key] ?: key
+}
 
 /** Reads all `expdata_*` calendar templates from the active locale. */
 fun calendarStrings(s: AppStrings): CalendarStrings = CalendarStrings(
@@ -114,6 +123,13 @@ fun calendarStrings(s: AppStrings): CalendarStrings = CalendarStrings(
     detailChangedLabel = s.raw(R.string.expdata_diff_detail_changed),
     moreChangesLabel = s.raw(R.string.expdata_diff_more),
     probableSuffix = s.raw(R.string.expdata_probable_suffix),
+    statusLabels = mapOf(
+        Statuses.ON to s.statusFullOn,
+        Statuses.POSSIBLE_OUTAGE to s.statusFullPossible,
+        Statuses.PROBABLY_OFF to s.statusFullProbably,
+        Statuses.OFF to s.statusFullOff,
+        Statuses.SURE_OFF to s.statusFullSureOff,
+    ),
 )
 
 // ---------------------------------------------------------------------------
@@ -202,6 +218,8 @@ data class CalendarEvent(
     /** Exact UTC epoch start/end when known (e.g. instant-based `change` events across DST). */
     val startInstantMs: Long? = null,
     val endInstantMs: Long? = null,
+    /** Raw official five-state codes involved (OFF/SURE_OFF/etc.) for ICS metadata. */
+    val statusCodes: List<String> = emptyList(),
 )
 
 private const val MAX_UID_CLEANED_LENGTH = 180
@@ -335,21 +353,21 @@ object CalendarEventBuilder {
                 val runs = confirmedOffRuns(statuses)
                 if (runs.isEmpty()) continue
 
-                val dayStart = localDate.atStartOfDay()
                 for (run in runs) {
                     val startSlot = run.first
                     val endSlot = run.last + 1
                     val windowStart = timeLabel(startSlot, timeSeries)
                     val windowEnd = timeLabel(endSlot, timeSeries)
+                    val runStatusCodes = (startSlot until endSlot)
+                        .map { statusKey(statuses.getOrElse(it) { Statuses.ON }) }
+                        .distinct()
 
                     val outageKey = outageEventKey(target.profileId, day.date, startSlot, endSlot)
                     if (outageKey !in events) {
-                        val startZdt = resolveKyivSlotBoundary(
-                            dayStart.plusMinutes(startSlot * Statuses.SLOT_MINUTES.toLong()),
-                        )
-                        val endZdt = resolveKyivSlotBoundary(
-                            dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong()),
-                        )
+                        val startZdt = kyivSlotBoundaryInstant(day.date, startSlot)
+                            .atZone(KYIV_CALENDAR_ZONE)
+                        val endZdt = kyivSlotBoundaryInstant(day.date, endSlot)
+                            .atZone(KYIV_CALENDAR_ZONE)
                         // Skip runs whose resolved Kyiv interval collapses to zero
                         // length across the spring-forward DST gap (e.g. 03:00–04:00).
                         if (endZdt.toInstant().isAfter(startZdt.toInstant())) {
@@ -372,6 +390,7 @@ object CalendarEventBuilder {
                                 lastModifiedMs = lastModifiedMs,
                                 availability = AVAILABILITY_BUSY,
                                 kind = KIND_OUTAGE,
+                                statusCodes = runStatusCodes,
                             )
                         }
                     }
@@ -383,9 +402,8 @@ object CalendarEventBuilder {
                             ?.let { statusCategory(it) == StatusCategory.OFF } == true
                     val restoreKey = restoreEventKey(target.profileId, day.date, endSlot)
                     if (!continuesOffNextDay && restoreKey !in events) {
-                        val startZdt = resolveKyivSlotBoundary(
-                            dayStart.plusMinutes(endSlot * Statuses.SLOT_MINUTES.toLong()),
-                        )
+                        val startZdt = kyivSlotBoundaryInstant(day.date, endSlot)
+                            .atZone(KYIV_CALENDAR_ZONE)
                         val endZdt = startZdt.plusMinutes(RESTORE_DURATION_MINUTES)
                         if (endZdt.toInstant().isAfter(startZdt.toInstant())) {
                             events[restoreKey] = CalendarEvent(
@@ -407,6 +425,7 @@ object CalendarEventBuilder {
                                 lastModifiedMs = lastModifiedMs,
                                 availability = AVAILABILITY_FREE,
                                 kind = KIND_RESTORE,
+                                statusCodes = runStatusCodes,
                             )
                         }
                     }
@@ -421,6 +440,10 @@ object CalendarEventBuilder {
                     val current = versions[index]
                     val diff = diffVersions(previous, current, timeSeries)
                     if (!diff.hasChanges) continue
+                    val changedStatusCodes = diff.slots
+                        .filter { it.changed }
+                        .flatMap { listOf(statusKey(it.before), statusKey(it.after)) }
+                        .distinct()
                     val key = changeEventKey(target.profileId, current.queueId, current.date, current.id)
                     if (key in events) continue
                     val startInstantMs = current.capturedAtMs
@@ -443,6 +466,7 @@ object CalendarEventBuilder {
                         kind = KIND_CHANGE,
                         startInstantMs = startInstantMs,
                         endInstantMs = endInstantMs,
+                        statusCodes = changedStatusCodes,
                     )
                 }
             }
@@ -452,23 +476,6 @@ object CalendarEventBuilder {
             compareBy<CalendarEvent> { it.startLocalDateTime }.thenBy { it.key },
         )
     }
-}
-
-/**
- * Resolves a nominal Kyiv slot boundary wall-clock time to a valid
- * [ZonedDateTime]. On spring-forward DST gap times (e.g. 03:00–03:59, which
- * have no valid offset), snaps to the transition instant (04:00 EEST) instead
- * of shifting forward by the gap length (which would turn 03:30 into 04:30).
- */
-private fun resolveKyivSlotBoundary(ldt: LocalDateTime): ZonedDateTime {
-    val rules = KYIV_CALENDAR_ZONE.rules
-    if (rules.getValidOffsets(ldt).isEmpty()) {
-        val transition = rules.getTransition(ldt)
-        if (transition != null) {
-            return transition.instant.atZone(KYIV_CALENDAR_ZONE)
-        }
-    }
-    return ldt.atZone(KYIV_CALENDAR_ZONE)
 }
 
 /** Maximal runs `[start..endInclusive]` of confirmed OFF slots within one day. */
@@ -520,7 +527,19 @@ fun buildDiffSummary(diff: VersionDiff, strings: CalendarStrings): List<String> 
         lines += formatTemplate(strings.outageToUncertaintyLabel, rangesForKind(diff, SlotDiffKind.OUTAGE_TO_UNCERTAINTY))
     }
     if (diff.detailChangedSlots > 0) {
-        lines += formatTemplate(strings.detailChangedLabel, rangesForKind(diff, SlotDiffKind.DETAIL_CHANGED))
+        val groups = LinkedHashMap<Pair<String, String>, MutableList<SlotDiff>>()
+        for (slot in diff.slots) {
+            if (slot.kind != SlotDiffKind.DETAIL_CHANGED) continue
+            groups.getOrPut(slot.before to slot.after) { ArrayList() }.add(slot)
+        }
+        for ((pair, slots) in groups) {
+            lines += formatTemplate(
+                strings.detailChangedLabel,
+                rangesForSlots(slots),
+                strings.statusLabel(pair.first),
+                strings.statusLabel(pair.second),
+            )
+        }
     }
     return lines
 }
@@ -552,12 +571,14 @@ fun formatDiffDescription(
     return sb.toString()
 }
 
-private fun rangesForKind(diff: VersionDiff, kind: SlotDiffKind): String {
+private fun rangesForKind(diff: VersionDiff, kind: SlotDiffKind): String =
+    rangesForSlots(diff.slots.filter { it.kind == kind })
+
+private fun rangesForSlots(slots: List<SlotDiff>): String {
     val parts = ArrayList<String>()
     var runFirst: SlotDiff? = null
     var runLast: SlotDiff? = null
-    for (slot in diff.slots) {
-        if (slot.kind != kind) continue
+    for (slot in slots) {
         if (runLast != null && slot.index == runLast.index + 1) {
             runLast = slot
         } else {
@@ -637,7 +658,15 @@ object IcsBuilder {
             lines += "SUMMARY:${escapeIcsText(event.title)}"
             lines += "DESCRIPTION:${escapeIcsText(event.description)}"
             lines += "TRANSP:${if (event.availability == AVAILABILITY_BUSY) "OPAQUE" else "TRANSPARENT"}"
-            lines += "CATEGORIES:ENERGYMK"
+            val rawCodes = event.statusCodes.filter { it.isNotBlank() }.distinct()
+            lines += if (rawCodes.isEmpty()) {
+                "CATEGORIES:ENERGYMK"
+            } else {
+                "CATEGORIES:ENERGYMK,${rawCodes.joinToString(",")}"
+            }
+            if (rawCodes.isNotEmpty()) {
+                lines += "X-ENERGYMK-STATUS:${rawCodes.joinToString(",")}"
+            }
             lines += "STATUS:CONFIRMED"
             lines += "END:VEVENT"
         }

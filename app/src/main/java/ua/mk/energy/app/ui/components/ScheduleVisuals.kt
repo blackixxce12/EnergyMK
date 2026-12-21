@@ -48,6 +48,8 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.statusKey
@@ -72,7 +74,7 @@ data class StatusSpan(
  * [StatusSpan.category] is still available for analytics/filtering, but
  * adjacent official states are never collapsed into one interval.
  */
-fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>): List<StatusSpan> {
+fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>, slotOffset: Int = 0): List<StatusSpan> {
     if (statuses.isEmpty()) return emptyList()
     val result = mutableListOf<StatusSpan>()
     var start = 0
@@ -80,13 +82,13 @@ fun spansFor(statuses: List<String>, timeSeries: List<TimeSlot>): List<StatusSpa
 
     fun close(endExclusive: Int) {
         val lastIndex = endExclusive - 1
+        val absoluteStart = start + slotOffset
+        val absoluteEnd = lastIndex + slotOffset
         result += StatusSpan(
-            startIndex = start,
-            endIndex = lastIndex,
-            start = timeSeries.getOrNull(start)?.start
-                ?: KyivTime.formatSlotBoundaryMinutes(start * Statuses.SLOT_MINUTES),
-            end = timeSeries.getOrNull(lastIndex)?.end
-                ?: KyivTime.formatSlotBoundaryMinutes((lastIndex + 1) * Statuses.SLOT_MINUTES),
+            startIndex = absoluteStart,
+            endIndex = absoluteEnd,
+            start = normalizedSlotStart(absoluteStart, timeSeries.getOrNull(absoluteStart)?.start),
+            end = normalizedSlotEnd(absoluteEnd, timeSeries.getOrNull(absoluteEnd)?.end),
             category = statusCategory(currentKey),
             rawCode = currentKey,
             minutes = (endExclusive - start) * Statuses.SLOT_MINUTES,
@@ -114,9 +116,13 @@ fun categoryLongLabel(s: AppStrings, category: StatusCategory): String = when (c
 
 /** "Є світло 00:00–02:00, ..." (localized) for TalkBack summaries. */
 fun describeStatuses(s: AppStrings, statuses: List<String>, timeSeries: List<TimeSlot>, from: Int = 0, to: Int = 48): String {
-    val slice = statuses.subList(from.coerceIn(0, statuses.size), to.coerceIn(0, statuses.size))
-    val shifted = timeSeries.drop(from.coerceIn(0, timeSeries.size))
-    return spansFor(slice, shifted).joinToString(", ") {
+    val safeFrom = from.coerceIn(0, statuses.size)
+    val safeTo = to.coerceIn(safeFrom, statuses.size)
+    val slice = statuses.subList(safeFrom, safeTo)
+    // Keep full-length series indices aligned and apply the absolute slot
+    // offset so the blank-series fallback starts at safeFrom*30, not 00:00.
+    val series = if (timeSeries.size >= Statuses.SLOT_COUNT) timeSeries else emptyList()
+    return spansFor(slice, series, slotOffset = safeFrom).joinToString(", ") {
         "${statusFullLabel(s, it.rawCode)} ${it.start}–${it.end}"
     }.ifBlank { s.describeNoData }
 }
@@ -159,7 +165,8 @@ fun DayBlockCard(
             }
             val blockSpans = spansFor(
                 statuses.subList(block.startSlot, block.startSlot + 12),
-                timeSeries.drop(block.startSlot),
+                timeSeries,
+                slotOffset = block.startSlot,
             )
             val onMinutes = blockSpans.filter { it.category == StatusCategory.ON }.sumOf { it.minutes }
             Text(
@@ -212,8 +219,8 @@ private fun DaySlotTile(
     val visual = statusVisual(code)
     val shape = RoundedCornerShape(10.dp)
     val slot = timeSeries.getOrNull(index)
-    val start = slot?.start ?: KyivTime.formatSlotBoundaryMinutes(index * 30)
-    val end = slot?.end ?: KyivTime.formatSlotBoundaryMinutes(index * 30 + 30)
+    val start = normalizedSlotStart(index, slot?.start)
+    val end = normalizedSlotEnd(index, slot?.end)
     val borderColor = if (isNow) MaterialTheme.colorScheme.primary else visual.accent.copy(alpha = 0.45f)
     val borderWidth = if (isNow) 2.dp else 1.dp
     Surface(
@@ -362,8 +369,8 @@ private fun CompareBlockCard(
     val endExclusive = start + 12
     val queueIds = result.queues.map { it.id }
     val agreeCount = (start until endExclusive).count { idx ->
-        val cats = queueIds.map { qid -> statusCategory(statusByQueue[qid]?.getOrNull(idx) ?: Statuses.ON) }
-        cats.all { it == cats.first() }
+        val keys = queueIds.map { qid -> statusKey(statusByQueue[qid]?.getOrNull(idx) ?: Statuses.ON) }
+        keys.all { it == keys.first() }
     }
     val agreeLabel = when (agreeCount) {
         12 -> s.compareBlockAllMatch

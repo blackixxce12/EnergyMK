@@ -23,7 +23,7 @@
         <item quantity="many">%1$d вікон</item>
         <item quantity="other">%1$d вікон</item>
     </plurals>
-    <string name="an_dynamics_light">світло %1$s · можливо %2$s</string>
+    <string name="an_dynamics_light">світло %1$s · невизначеність %2$s</string>
     <string name="an_dynamics_note">Стрибки можливі через різні опубліковані графіки</string>
     <string name="an_disclaimer_title">Це не дані лічильника</string>
     <string name="an_disclaimer_text">Розрахунок побудовано на опублікованому графіку відключень, а не на фактичних показаннях лічильника. Реальні відключення можуть відрізнятися. Це ілюстративна аналітика, а не офіційна статистика оператора.</string>
@@ -64,7 +64,7 @@
     <string name="an_comfort_morning">Ранок 06–12 %1$s</string>
     <string name="an_comfort_evening">Вечір 17–22 %1$s</string>
     <string name="an_comfort_no_light">Без світла %1$s</string>
-    <string name="an_comfort_probably">Можливо без світла %1$s</string>
+    <string name="an_comfort_probably">Невизначено без світла %1$s</string>
     <string name="an_formula_title">Як рахуємо індекс зручності</string>
     <string name="an_formula_intro">Індекс від 0 до 100 складається з шести складових:</string>
     <string name="an_formula_on">Гарантоване світло протягом дня</string>

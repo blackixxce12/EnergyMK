@@ -23,7 +23,7 @@
         <item quantity="many">%1$d окон</item>
         <item quantity="other">%1$d окон</item>
     </plurals>
-    <string name="an_dynamics_light">свет %1$s · возможно %2$s</string>
+    <string name="an_dynamics_light">свет %1$s · неопределённость %2$s</string>
     <string name="an_dynamics_note">Скачки возможны из-за разных опубликованных графиков</string>
     <string name="an_disclaimer_title">Это не данные счётчика</string>
     <string name="an_disclaimer_text">Расчёт построен на опубликованном графике отключений, а не на фактических показаниях счётчика. Реальные отключения могут отличаться. Это иллюстративная аналитика, а не официальная статистика оператора.</string>
@@ -64,7 +64,7 @@
     <string name="an_comfort_morning">Утро 06–12 %1$s</string>
     <string name="an_comfort_evening">Вечер 17–22 %1$s</string>
     <string name="an_comfort_no_light">Без света %1$s</string>
-    <string name="an_comfort_probably">Возможно без света %1$s</string>
+    <string name="an_comfort_probably">Неопределённо без света %1$s</string>
     <string name="an_formula_title">Как считаем индекс удобства</string>
     <string name="an_formula_intro">Индекс от 0 до 100 состоит из шести составляющих:</string>
     <string name="an_formula_on">Гарантированный свет в течение дня</string>

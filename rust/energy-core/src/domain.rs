@@ -49,10 +49,25 @@ fn default_slot(index: usize) -> TimeSlot {
 fn slot_with_id(index: usize, id: i64) -> TimeSlot {
     let start_min = index as i64 * SLOT_MINUTES;
     let end_min = start_min + SLOT_MINUTES;
+    let end = if index + 1 == SLOT_COUNT {
+        "24:00".to_string()
+    } else {
+        hhmm_from_parts(end_min / 60, end_min % 60)
+    };
     TimeSlot {
         id,
         start: hhmm_from_parts(start_min / 60, start_min % 60),
-        end: hhmm_from_parts(end_min / 60, end_min % 60),
+        end,
+    }
+}
+
+/// End-of-day boundary label: the last half-hour slot ends at "24:00", never
+/// "00:00", so every range/CSV/ICS consumer sees a monotonic day.
+fn normalized_slot_end(index: usize, end: String) -> String {
+    if index + 1 == SLOT_COUNT && (end == "00:00" || end == "24:00") {
+        "24:00".to_string()
+    } else {
+        end
     }
 }
 
@@ -126,7 +141,7 @@ pub fn normalize_time_series(
                 slots[idx] = Some(TimeSlot {
                     id: item.id,
                     start,
-                    end,
+                    end: normalized_slot_end(idx, end),
                 });
                 index_map.insert(item.id, idx);
             }

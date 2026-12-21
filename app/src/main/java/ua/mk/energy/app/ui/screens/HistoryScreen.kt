@@ -74,6 +74,8 @@ import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.history.ScheduleVersion
@@ -109,10 +111,6 @@ private val HISTORY_CAPTURE_FMT: DateTimeFormatter =
 /** "dd.MM, HH:mm" in Europe/Kyiv for a stored capture timestamp. */
 private fun formatCaptured(ms: Long): String =
     HISTORY_CAPTURE_FMT.format(Instant.ofEpochMilli(ms).atZone(KyivTime.zone))
-
-/** Slot start/end fallback in Kyiv local time ("24:00" for the last slot end). */
-private fun formatSlotMinutes(totalMinutes: Int): String =
-    if (totalMinutes >= 24 * 60) "24:00" else KyivTime.formatMinutesOfDay(totalMinutes)
 
 private fun slotStatusAt(version: ScheduleVersion, index: Int): String =
     version.statuses.getOrElse(index) { Statuses.ON }
@@ -783,6 +781,23 @@ private fun HistorySummaryCard(
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (versions.any { it.legacyCollapsed }) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                MsIcon(
+                    R.drawable.ic_ms_info,
+                    contentDescription = null,
+                    modifier = Modifier.padding(top = 1.dp).size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = s.raw(R.string.hist_legacy_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -1413,10 +1428,8 @@ private fun HistorySlotCell(
     val visual = statusVisual(code)
     val shape = RoundedCornerShape(10.dp)
     val slot = timeSeries.getOrNull(index)
-    val start = slot?.start?.takeIf { it.isNotBlank() }
-        ?: formatSlotMinutes(index * Statuses.SLOT_MINUTES)
-    val end = slot?.end?.takeIf { it.isNotBlank() }
-        ?: formatSlotMinutes((index + 1) * Statuses.SLOT_MINUTES)
+    val start = normalizedSlotStart(index, slot?.start)
+    val end = normalizedSlotEnd(index, slot?.end)
     val a11y = s.slotA11y(
         start,
         end,
@@ -1776,12 +1789,23 @@ private fun VersionTimelineCard(
         val lines = mutableListOf<String>()
         for (group in groups) {
             val style = diffKindStyle(group.kind, s)
-            lines += s.raw(
-                R.string.hist_timeline_group,
-                style.label,
-                "${group.start}–${group.end}",
-                s.slotsCount(group.count),
-            )
+            lines += if (group.kind == SlotDiffKind.DETAIL_CHANGED) {
+                s.raw(
+                    R.string.hist_timeline_group_detail,
+                    style.label,
+                    "${group.start}–${group.end}",
+                    s.slotsCount(group.count),
+                    statusFullLabel(s, group.before),
+                    statusFullLabel(s, group.after),
+                )
+            } else {
+                s.raw(
+                    R.string.hist_timeline_group,
+                    style.label,
+                    "${group.start}–${group.end}",
+                    s.slotsCount(group.count),
+                )
+            }
         }
         summaryText = lines.joinToString("\n")
     }

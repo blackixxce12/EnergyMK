@@ -25,10 +25,11 @@ class NotificationTimeTest {
         val date = "2026-03-29"
         assertEquals(instant("2026-03-28T22:00:00Z"), kyivSlotInstantMs(date, 0, kyiv))
         assertEquals(instant("2026-03-29T00:30:00Z"), kyivSlotInstantMs(date, 5, kyiv))
-        // 03:00 and 03:30 do not exist on this date; Java resolves them forward
-        // to 04:00 / 04:30 EEST.
+        // 03:00 and 03:30 do not exist on this date; both snap to the spring-forward
+        // transition instant (04:00 EEST = 01:00Z), matching the calendar/ICS builder
+        // instead of Java's forward shift (04:30 for 03:30).
         assertEquals(instant("2026-03-29T01:00:00Z"), kyivSlotInstantMs(date, 6, kyiv))
-        assertEquals(instant("2026-03-29T01:30:00Z"), kyivSlotInstantMs(date, 7, kyiv))
+        assertEquals(instant("2026-03-29T01:00:00Z"), kyivSlotInstantMs(date, 7, kyiv))
         // 04:00 EEST is 01:00Z; the old "minutes from local midnight" math
         // produced 02:00Z, one hour late for the rest of the day.
         assertEquals(instant("2026-03-29T01:00:00Z"), kyivSlotInstantMs(date, 8, kyiv))
@@ -51,6 +52,22 @@ class NotificationTimeTest {
         assertEquals(instant("2026-10-25T02:30:00Z"), kyivSlotInstantMs(date, 9, kyiv))
         assertEquals(instant("2026-10-25T03:00:00Z"), kyivSlotInstantMs(date, 10, kyiv))
         assertEquals(instant("2026-10-25T21:30:00Z"), kyivSlotInstantMs(date, 47, kyiv))
+    }
+
+    @Test
+    fun kyivSlotInstantMs_isMonotonicAcrossSpringForwardGap() {
+        val date = "2026-03-29"
+        var previous = Long.MIN_VALUE
+        for (slot in 0..48) {
+            val current = if (slot == 48) {
+                kyivSlotBoundaryInstant(date, 48, kyiv).toEpochMilli()
+            } else {
+                kyivSlotInstantMs(date, slot, kyiv)
+            }
+            assertTrue("slot $slot must not go backwards", current >= previous)
+            previous = current
+        }
+        assertEquals(instant("2026-03-29T21:00:00Z"), kyivSlotBoundaryInstant(date, 48, kyiv).toEpochMilli())
     }
 
     @Test

@@ -47,6 +47,8 @@ class ExportCalendarTest {
         const val D1 = "2026-12-17" // Thursday
         const val D2 = "2026-12-18" // Friday
         const val D3 = "2026-12-19" // unpublished in CSV fixtures
+        const val ON = Statuses.ON
+        const val POSSIBLE = Statuses.POSSIBLE_OUTAGE
         const val OFF = Statuses.OFF
         const val SURE_OFF = Statuses.SURE_OFF
         const val PROBABLY = Statuses.PROBABLY_OFF
@@ -72,9 +74,16 @@ class ExportCalendarTest {
         removedUncertaintyLabel = "Прибрано невизначеність: %1\$s",
         uncertaintyToOutageLabel = "Невизначеність → відключення: %1\$s",
         outageToUncertaintyLabel = "Відключення → невизначеність: %1\$s",
-        detailChangedLabel = "Уточнено статус: %1\$s",
+        detailChangedLabel = "Уточнено статус: %1\$s — %2\$s → %3\$s",
         moreChangesLabel = "Ще змін: %1\$d",
         probableSuffix = " (можливо)",
+        statusLabels = mapOf(
+            ON to "Є світло",
+            POSSIBLE to "Відключення можливе",
+            PROBABLY to "Заживлення/знеструмлення",
+            OFF to "Прогнозоване відключення",
+            SURE_OFF to "Додаткове відключення",
+        ),
     )
 
     private fun slots(vararg overrides: Pair<Int, String>): List<String> {
@@ -719,7 +728,8 @@ class ExportCalendarTest {
         assertTrue(outage.contains("DTEND;TZID=Europe/Kyiv:20261217T033000"))
         assertTrue(outage.contains("SUMMARY:Відключення: Дім (6.2)"))
         assertTrue(outage.contains("TRANSP:OPAQUE"))
-        assertTrue(outage.contains("CATEGORIES:ENERGYMK"))
+        assertTrue(outage.contains("CATEGORIES:ENERGYMK,OFF"))
+        assertTrue(outage.contains("X-ENERGYMK-STATUS:OFF"))
         assertTrue(outage.contains("STATUS:CONFIRMED"))
         assertTrue(
             outage.contains(
@@ -751,6 +761,8 @@ class ExportCalendarTest {
         val sureOff = blockByUid(blocks, "energymk-outage-home-2026-12-17-10-12@energymk.local")
         assertTrue(sureOff.contains("DTSTART;TZID=Europe/Kyiv:20261217T050000"))
         assertTrue(sureOff.contains("DTEND;TZID=Europe/Kyiv:20261217T060000"))
+        assertTrue(sureOff.contains("CATEGORIES:ENERGYMK,SURE_OFF"))
+        assertTrue(sureOff.contains("X-ENERGYMK-STATUS:SURE_OFF"))
         val sureOffRestore = blockByUid(blocks, "energymk-restore-home-2026-12-17-12@energymk.local")
         assertTrue(sureOffRestore.contains("DTSTART;TZID=Europe/Kyiv:20261217T060000"))
         assertTrue(sureOffRestore.contains("DTEND;TZID=Europe/Kyiv:20261217T061500"))
@@ -1038,7 +1050,7 @@ class ExportCalendarTest {
             "Прибрано невизначеність: 01:00–01:30",
             "Невизначеність → відключення: 01:30–02:00",
             "Відключення → невизначеність: 02:00–02:30",
-            "Уточнено статус: 02:30–03:00",
+            "Уточнено статус: 02:30–03:00 — Прогнозоване відключення → Додаткове відключення",
         )
         assertEquals(expectedLines, buildDiffSummary(diff, strings()))
 
@@ -1056,7 +1068,7 @@ class ExportCalendarTest {
 
         val full = formatDiffDescription(diff, strings(), maxLines = 10)
         assertEquals(8, full.split("\n").size) // header + 7 category lines
-        assertTrue(full.contains("Уточнено статус: 02:30–03:00"))
+        assertTrue(full.contains("Уточнено статус: 02:30–03:00 — Прогнозоване відключення → Додаткове відключення"))
 
         val zeroLines = formatDiffDescription(diff, strings(), maxLines = 0)
         assertEquals("Графік на 2026-12-17 змінено\nЩе змін: 7", zeroLines)
@@ -1330,6 +1342,60 @@ class ExportCalendarTest {
         assertEquals("OFF", schedule[2][7])
         assertEquals("SURE_OFF", schedule[3][6])
         assertEquals("OFF", schedule[3][7])
+
+        // Live API time_series has "00:00" as the end of slot 47; CSV must
+        // export the monotonic end-of-day boundary "24:00".
+        val liveSeries = List(Statuses.SLOT_COUNT) { i ->
+            TimeSlot(
+                id = (i + 1).toLong(),
+                start = "%02d:%02d".format((i * 30) / 60, (i * 30) % 60),
+                end = if (i == Statuses.SLOT_COUNT - 1) "00:00" else "%02d:%02d".format(((i + 1) * 30) / 60, ((i + 1) * 30) % 60),
+            )
+        }
+        val liveData = appData(days = data.days, timeSeries = liveSeries)
+        val liveCsv = ExportManager.buildScheduleCsv(liveData, Q6, "6.2", "home")
+        val liveRows = parseCsv(liveCsv.removePrefix("\uFEFF")).filter { it[0] == "SCHEDULE" }
+        val lastSlot = liveRows.first { it[3] == "47" }
+        assertEquals("23:30", lastSlot[4])
+        assertEquals("24:00", lastSlot[5])
+    }
+
+    @Test
+    fun changeMarkers_legacyCollapsedRefinementProducesNoFalseChange() {
+        val legacyStatuses = slots(10 to PROBABLY, 11 to PROBABLY)
+        val exactStatuses = slots(10 to POSSIBLE, 11 to POSSIBLE)
+        val data = appData(days = listOf(dayData(D1, Q6, "6.2", exactStatuses)))
+        val profiles = listOf(profile("home", "Дім", Q6, "6.2"))
+        val previous = mapOf(calendarStatusKey(Q6, D1) to statusFingerprint(legacyStatuses))
+        val now = Instant.parse("2026-12-17T09:00:00Z").toEpochMilli()
+
+        // Upgrade from 1.2.0: collapsing POSSIBLE_OUTAGE into PROBABLY_OFF is not a change.
+        assertTrue(
+            computeChangeMarkers(
+                previous, data, data.timeSeries, strings(), profiles, now,
+                previousStatusesLegacy = true,
+            ).isEmpty(),
+        )
+        // Exact snapshots compare raw five-state codes and still detect refinement.
+        assertEquals(
+            1,
+            computeChangeMarkers(
+                previous, data, data.timeSeries, strings(), profiles, now,
+                previousStatusesLegacy = false,
+            ).size,
+        )
+        // A real change in a legacy snapshot is still reported.
+        val realChanged = slots(10 to POSSIBLE, 11 to POSSIBLE, 12 to OFF)
+        val realData = appData(days = listOf(dayData(D1, Q6, "6.2", realChanged)))
+        val realMarkers = computeChangeMarkers(
+            previous, realData, realData.timeSeries, strings(), profiles, now,
+            previousStatusesLegacy = true,
+        )
+        assertEquals(1, realMarkers.size)
+        assertEquals(
+            "Графік на 2026-12-17 змінено\nДодано відключення: 06:00–06:30",
+            realMarkers.single().description,
+        )
     }
 
     @Test

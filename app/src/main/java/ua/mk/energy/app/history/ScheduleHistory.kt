@@ -4,7 +4,10 @@ import java.util.Locale
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.statusCategory
+import ua.mk.energy.app.core.statusKey
 
 /**
  * One captured schedule state for a single queue and calendar day.
@@ -21,6 +24,14 @@ data class ScheduleVersion(
     val transport: String = "direct",
     val revisionAt: String? = null,
     val fingerprint: String = "",
+    /**
+     * True for history rows captured by 1.2.0 or earlier, where
+     * `POSSIBLE_OUTAGE` and `PROBABLY_OFF` were both stored as `PROBABLY_OFF`.
+     * Such rows are not persisted in this field; [ScheduleHistoryStore] derives
+     * it from its `legacy_versions` table (without changing DB_VERSION or the
+     * exported/JSON shape).
+     */
+    val legacyCollapsed: Boolean = false,
 )
 
 enum class SlotDiffKind {
@@ -87,6 +98,20 @@ data class NewHistoryVersion(
 fun statusFingerprint(statuses: List<String>): String = statuses.joinToString(",")
 
 /**
+ * Projects exact five-state codes onto the collapsed 1.2.0 representation
+ * (`POSSIBLE_OUTAGE` -> `PROBABLY_OFF`). Used only to decide whether a legacy
+ * history snapshot and a fresh exact snapshot describe the same schedule and to
+ * suppress upgrade-only `DETAIL_CHANGED` noise.
+ */
+fun collapseLegacyStatuses(statuses: List<String>): String = statuses.joinToString(",") { code ->
+    if (statusKey(code) == Statuses.POSSIBLE_OUTAGE) Statuses.PROBABLY_OFF else code
+}
+
+/** True when [exactStatuses] differs from a legacy collapsed fingerprint only by POSSIBLE_OUTAGE refinement. */
+fun isLegacyRefinement(legacyFingerprint: String, exactStatuses: List<String>): Boolean =
+    collapseLegacyStatuses(exactStatuses) == legacyFingerprint
+
+/**
  * Slot-by-slot comparison of two versions of the same queue/day.
  * Always returns exactly [Statuses.SLOT_COUNT] (48) slot entries; missing
  * statuses in either version are padded with [Statuses.ON].
@@ -108,7 +133,18 @@ fun diffVersions(
     for (index in 0 until Statuses.SLOT_COUNT) {
         val beforeCode = before.statuses.getOrElse(index) { Statuses.ON }
         val afterCode = after.statuses.getOrElse(index) { Statuses.ON }
-        val kind = slotDiffKind(beforeCode, afterCode)
+        val kind = if (
+            before.legacyCollapsed &&
+            statusKey(beforeCode) == Statuses.PROBABLY_OFF &&
+            statusKey(afterCode) == Statuses.POSSIBLE_OUTAGE
+        ) {
+            // 1.2.0 stored both official states as PROBABLY_OFF; the first exact
+            // refresh after upgrading is a representation refinement, not a
+            // published schedule change.
+            SlotDiffKind.SAME
+        } else {
+            slotDiffKind(beforeCode, afterCode)
+        }
         when (kind) {
             SlotDiffKind.SAME -> Unit
             SlotDiffKind.ADDED_OUTAGE -> addedOutage++
@@ -120,10 +156,8 @@ fun diffVersions(
             SlotDiffKind.DETAIL_CHANGED -> detailChanged++
         }
         val seriesSlot = timeSeries.getOrNull(index)
-        val start = seriesSlot?.start?.takeIf { it.isNotBlank() }
-            ?: formatSlotTime(index * Statuses.SLOT_MINUTES)
-        val end = seriesSlot?.end?.takeIf { it.isNotBlank() }
-            ?: formatSlotTime((index + 1) * Statuses.SLOT_MINUTES)
+        val start = normalizedSlotStart(index, seriesSlot?.start)
+        val end = normalizedSlotEnd(index, seriesSlot?.end)
         slots += SlotDiff(
             index = index,
             start = start,
@@ -155,6 +189,13 @@ fun diffVersions(
  */
 private fun slotDiffKind(before: String, after: String): SlotDiffKind {
     if (before == after) return SlotDiffKind.SAME
+    val beforeKey = statusKey(before)
+    val afterKey = statusKey(after)
+    // Legacy API aliases (ENABLE -> ON) are the same canonical state. Unknown
+    // raw codes still differ from each other inside the OFF category.
+    if (beforeKey == afterKey && isOfficialStatusCode(before) && isOfficialStatusCode(after)) {
+        return SlotDiffKind.SAME
+    }
     val beforeCategory = statusCategory(before)
     val afterCategory = statusCategory(after)
     if (beforeCategory == afterCategory) return SlotDiffKind.DETAIL_CHANGED
@@ -177,9 +218,62 @@ private fun slotDiffKind(before: String, after: String): SlotDiffKind {
     }
 }
 
-/** Formats minutes from midnight as "HH:mm" (1410 -> "23:30", 1440 -> "24:00"). */
-private fun formatSlotTime(minutesFromMidnight: Int): String {
-    val hours = minutesFromMidnight / 60
-    val minutes = minutesFromMidnight % 60
-    return String.format(Locale.ROOT, "%02d:%02d", hours, minutes)
+private fun isOfficialStatusCode(code: String): Boolean = when (code.trim().uppercase(Locale.ROOT)) {
+    Statuses.ON, "ENABLE", Statuses.POSSIBLE_OUTAGE, Statuses.PROBABLY_OFF, Statuses.OFF, Statuses.SURE_OFF -> true
+    else -> false
+}
+
+/** One contiguous change range used by notification/summary formatters. */
+data class ChangeSummaryRange(
+    val kind: SlotDiffKind,
+    val start: String,
+    val end: String,
+    val before: String = "",
+    val after: String = "",
+)
+
+/**
+ * Groups contiguous changed slots by kind in a fixed display order. For
+ * DETAIL_CHANGED, adjacent slots are merged only when both raw codes match, so
+ * different five-state transitions never collapse into one line.
+ */
+fun changeSummaryRanges(diff: VersionDiff): List<ChangeSummaryRange> {
+    val orderedKinds = listOf(
+        SlotDiffKind.ADDED_OUTAGE,
+        SlotDiffKind.REMOVED_OUTAGE,
+        SlotDiffKind.ADDED_UNCERTAINTY,
+        SlotDiffKind.REMOVED_UNCERTAINTY,
+        SlotDiffKind.UNCERTAINTY_TO_OUTAGE,
+        SlotDiffKind.OUTAGE_TO_UNCERTAINTY,
+        SlotDiffKind.DETAIL_CHANGED,
+    )
+    val result = ArrayList<ChangeSummaryRange>()
+    for (kind in orderedKinds) {
+        val slots = diff.slots.filter { it.kind == kind }
+        if (slots.isEmpty()) continue
+        var rangeStart = slots.first()
+        var rangeEnd = slots.first()
+        fun flushRange() {
+            result += ChangeSummaryRange(
+                kind = kind,
+                start = rangeStart.start,
+                end = rangeEnd.end,
+                before = rangeStart.before,
+                after = rangeStart.after,
+            )
+        }
+        for (slot in slots.drop(1)) {
+            val samePair = kind != SlotDiffKind.DETAIL_CHANGED ||
+                (slot.before == rangeStart.before && slot.after == rangeStart.after)
+            if (slot.index == rangeEnd.index + 1 && samePair) {
+                rangeEnd = slot
+            } else {
+                flushRange()
+                rangeStart = slot
+                rangeEnd = slot
+            }
+        }
+        flushRange()
+    }
+    return result
 }

@@ -58,11 +58,14 @@ pub enum StatusCategory {
 
 /// Merge two entries for the same queue/slot.
 ///
-/// Mirrors the official website (`app.js`): `SURE_OFF` is sticky and is never
-/// overwritten by later entries; any other duplicate replaces the previous one.
+/// Mirrors the official website (`app.js` `initTable`): `SURE_OFF` is sticky and
+/// is never overwritten by later entries; otherwise an incoming `POSSIBLE_OUTAGE`
+/// does not replace an already-recorded status, while any other incoming status
+/// replaces the previous one.
 pub fn merge_status(existing: Option<Status>, incoming: Status) -> Status {
-    match existing {
-        Some(Status::SureOff) => Status::SureOff,
+    match (existing, incoming) {
+        (Some(Status::SureOff), _) => Status::SureOff,
+        (Some(previous), Status::PossibleOutage) => previous,
         _ => incoming,
     }
 }

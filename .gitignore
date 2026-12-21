@@ -26,5 +26,8 @@ keystore.properties
 *.aab
 *.idsig
 
-# Internal research, review notes and device-test artifacts
-/docs/
+# Internal research, review notes and device-test artifacts; architecture
+# decisions (ADR) and release audit reports are part of the source tree.
+/docs/*
+!/docs/adr/
+!/docs/audit/

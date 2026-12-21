@@ -15,6 +15,8 @@ import ua.mk.energy.app.core.ProfilePalette
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.statusKey
@@ -355,10 +357,8 @@ internal fun buildGridSnapshot(state: WidgetState): ScheduleGridSnapshot {
     val descriptions = ArrayList<String>(Statuses.SLOT_COUNT)
     for (i in 0 until Statuses.SLOT_COUNT) {
         val slot = data.timeSeries.getOrNull(i)
-        val start = slot?.start?.takeIf { it.isNotBlank() }
-            ?: KyivTime.formatSlotBoundaryMinutes(i * Statuses.SLOT_MINUTES)
-        val end = slot?.end?.takeIf { it.isNotBlank() }
-            ?: KyivTime.formatSlotBoundaryMinutes((i + 1) * Statuses.SLOT_MINUTES)
+        val start = normalizedSlotStart(i, slot?.start)
+        val end = normalizedSlotEnd(i, slot?.end)
         val nowSuffix = if (i == nowSlot) s.slotA11yNowSuffix else ""
         descriptions.add(s.slotA11y(start, end, statusFullLabel(s, normalized[i]), nowSuffix))
     }

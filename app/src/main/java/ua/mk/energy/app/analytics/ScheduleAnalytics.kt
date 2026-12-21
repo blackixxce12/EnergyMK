@@ -9,6 +9,7 @@ import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.normalizedSlotEnd
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusesFor
 
@@ -443,7 +444,8 @@ fun analyzeComfort(day: DayData, queues: List<QueueInfo>): List<ComfortMetrics> 
 fun timeLabel(slotIndex: Int, timeSeries: List<TimeSlot> = emptyList()): String {
     if (slotIndex == SLOT_COUNT) {
         val end = timeSeries.getOrNull(SLOT_COUNT - 1)?.end
-        return if (!end.isNullOrBlank()) end.trim() else "24:00"
+        // The live API returns "00:00" for the end of slot 47 (24:00).
+        return normalizedSlotEnd(SLOT_COUNT - 1, end)
     }
     if (slotIndex in 0 until SLOT_COUNT) {
         val start = timeSeries.getOrNull(slotIndex)?.start

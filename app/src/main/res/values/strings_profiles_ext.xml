@@ -42,7 +42,7 @@
     <string name="prof_summary_outage_start">початок відключення</string>
     <string name="prof_summary_restore">відновлення</string>
     <string name="prof_summary_schedule">зміни графіка</string>
-    <string name="prof_summary_uncertainty">«можливо»</string>
+    <string name="prof_summary_uncertainty">невизначеність</string>
     <string name="prof_summary_quiet">тихі години %1$s</string>
 
     <!-- Profile card actions -->
@@ -89,8 +89,8 @@
     <string name="prof_rules_restore_sub">Коли живлення має повернутися за графіком</string>
     <string name="prof_rules_schedule_title">Зміна графіка</string>
     <string name="prof_rules_schedule_sub">Коли опубліковано новий графік або змінилися слоти</string>
-    <string name="prof_rules_uncertainty_title">Статус «Можливо»</string>
-    <string name="prof_rules_uncertainty_sub">Коли в слоті можливе відключення</string>
+    <string name="prof_rules_uncertainty_title">Невизначені слоти</string>
+    <string name="prof_rules_uncertainty_sub">Коли в слоті «Відключення можливе» або «Заживлення/знеструмлення»</string>
     <string name="prof_rules_quiet_title">Тихі години</string>
     <string name="prof_rules_quiet_subtitle">Сповіщення, що припадають на цей період (за Києвом), не надсилаються — вони залишаються в історії як пропущені.</string>
     <string name="prof_rules_quiet_from">З %1$s</string>

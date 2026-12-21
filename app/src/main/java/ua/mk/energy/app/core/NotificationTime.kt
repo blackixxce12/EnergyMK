@@ -1,8 +1,33 @@
 package ua.mk.energy.app.core
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import ua.mk.energy.app.ui.util.KyivTime
+
+/**
+ * Resolves a nominal Kyiv slot boundary (0..48) to an instant. On
+ * spring-forward gap times (e.g. 03:00/03:30 on the last Sunday of March)
+ * snaps to the transition instant instead of shifting forward by the gap
+ * length, matching the calendar/ICS builder.
+ */
+fun kyivSlotBoundaryInstant(
+    dateIso: String,
+    slotIndex: Int,
+    zone: ZoneId = KyivTime.zone,
+): Instant {
+    require(slotIndex in 0..Statuses.SLOT_COUNT) { "slotIndex out of range: $slotIndex" }
+    val localDate = LocalDate.parse(dateIso)
+    val ldt: LocalDateTime = localDate.atStartOfDay()
+        .plusMinutes(slotIndex.toLong() * Statuses.SLOT_MINUTES)
+    val rules = zone.rules
+    if (rules.getValidOffsets(ldt).isEmpty()) {
+        val transition = rules.getTransition(ldt)
+        if (transition != null) return transition.instant
+    }
+    return ldt.atZone(zone).toInstant()
+}
 
 /**
  * Epoch millis of the start of [slotIndex] (0..47) on [dateIso] interpreted
@@ -10,20 +35,14 @@ import ua.mk.energy.app.ui.util.KyivTime
  *
  * Resolving the wall time directly in the zone (instead of adding minutes to
  * local midnight) keeps later slots aligned across DST transitions in spring
- * and autumn.
+ * and autumn; gap times snap to the transition instant (see
+ * [kyivSlotBoundaryInstant]).
  */
 fun kyivSlotInstantMs(
     dateIso: String,
     slotIndex: Int,
     zone: ZoneId = KyivTime.zone,
-): Long {
-    require(slotIndex in 0 until Statuses.SLOT_COUNT) { "slotIndex out of range: $slotIndex" }
-    return LocalDate.parse(dateIso)
-        .atTime(slotIndex / 2, (slotIndex % 2) * 30)
-        .atZone(zone)
-        .toInstant()
-        .toEpochMilli()
-}
+): Long = kyivSlotBoundaryInstant(dateIso, slotIndex, zone).toEpochMilli()
 
 /**
  * Milliseconds from [nowEpochMs] until the start of [slotIndex] on [dateIso].
@@ -40,12 +59,14 @@ fun kyivSlotDelayMs(
 ): Long {
     val nominal = kyivSlotInstantMs(dateIso, slotIndex, zone)
     val target = if (nominal < nowEpochMs) {
-        LocalDate.parse(dateIso)
-            .atTime(slotIndex / 2, (slotIndex % 2) * 30)
-            .atZone(zone)
-            .withLaterOffsetAtOverlap()
-            .toInstant()
-            .toEpochMilli()
+        val ldt = LocalDate.parse(dateIso).atStartOfDay()
+            .plusMinutes(slotIndex.toLong() * Statuses.SLOT_MINUTES)
+        val zoneRules = zone.rules
+        if (zoneRules.getValidOffsets(ldt).size > 1) {
+            ldt.atZone(zone).withLaterOffsetAtOverlap().toInstant().toEpochMilli()
+        } else {
+            nominal
+        }
     } else {
         nominal
     }

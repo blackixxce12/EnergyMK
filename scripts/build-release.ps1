@@ -21,6 +21,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $EXPECTED_PACKAGE = "ua.mk.energy.app"
+$EXPECTED_VERSION_CODE = 5
+$EXPECTED_VERSION_NAME = "1.3.0"
 # SHA-256 of the pkcs7 signing certificate for the Energy MK release key.
 $EXPECTED_CERT_SHA256 = "59de268a283d7a31990a30a45ccc79909ac5601cd5a5f140664ec1a34f8d405d"
 $EXPECTED_ABIS = @("arm64-v8a", "armeabi-v7a")
@@ -84,11 +86,14 @@ function Get-GitHeadRevision {
 }
 
 function Assert-CleanGitWorktree {
-    param([Parameter(Mandatory = $true)][string]$Root)
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [string]$Stage = "before build-release.ps1"
+    )
     if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) { return }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
     $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
+    $ErrorActionPreference = "continue"
     try {
         $dirty = @(& git -C $Root status --porcelain 2>$null)
         $code = $LASTEXITCODE
@@ -98,7 +103,7 @@ function Assert-CleanGitWorktree {
     }
     if ($code -ne 0) { throw "git status failed; cannot verify release provenance." }
     if ($dirty.Count -gt 0) {
-        throw "Git working tree is dirty. Commit all source and documentation changes before build-release.ps1 so the APK embeds the exact release revision."
+        throw "Git working tree is dirty $Stage. Commit all source, native libraries and documentation changes before release so the APK contains exactly the committed tree."
     }
 }
 
@@ -300,6 +305,11 @@ $headRevision = Get-GitHeadRevision -Root $root
 if (-not $SkipRust) {
     & (Join-Path $PSScriptRoot "build-rust.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Rust build failed" }
+    # build-rust.ps1 writes into tracked app/src/main/jniLibs. Re-check that
+    # rebuilding did not change tracked bytes (different toolchain/stale .so):
+    # publishing is allowed only when the committed native libraries are exactly
+    # what the clean tree builds.
+    Assert-CleanGitWorktree -Root $root -Stage "after rebuilding Rust native libraries (tracked libenergy_core.so bytes differ from the committed files)"
 }
 
 Push-Location -LiteralPath $root
@@ -320,11 +330,15 @@ try {
     if ([string]::IsNullOrWhiteSpace($version) -or $versionCode -le 0) {
         throw "Invalid version metadata in output-metadata.json"
     }
+    if ($versionCode -ne $EXPECTED_VERSION_CODE -or $version -ne $EXPECTED_VERSION_NAME) {
+        throw "Unexpected release version $version ($versionCode); release gates expect $EXPECTED_VERSION_NAME ($EXPECTED_VERSION_CODE)."
+    }
     foreach ($element in $elements) {
         if ([string]$element.versionName -ne $version -or [int]$element.versionCode -ne $versionCode) {
             throw "Inconsistent version metadata between split APKs in output-metadata.json"
         }
     }
+    Assert-CleanGitWorktree -Root $root -Stage "after Gradle release build (tracked files changed during the build)"
     $dist = Join-Path $root "dist"
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
 

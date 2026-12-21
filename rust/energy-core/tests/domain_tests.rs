@@ -121,7 +121,33 @@ fn kyiv_timezone_and_slot_mapping_are_independent_of_utc_date() {
     // Slot 48 (index 47) must belong to the same Kyiv day.
     assert_eq!(status_of(&data, "2026-12-17", "6.2", 47), Status::SureOff);
     assert_eq!(data.time_series.len(), 48);
-    assert_eq!(data.time_series[47].end, "00:00");
+    // The live API sends "00:00" for the last slot end; the canonical model
+    // normalizes it to the monotonic end-of-day boundary "24:00".
+    assert_eq!(data.time_series[47].end, "24:00");
+}
+
+#[test]
+fn live_api_time_series_end_of_day_is_normalized_to_24_00() {
+    let (q1, q2, q3) = queues_json();
+    let schedules = json!([{"id": 1, "from": "2026-12-16T22:00:00Z", "series": []}]);
+    let data = build_app_data(
+        &schedules.to_string(),
+        &q1,
+        &q2,
+        &q3,
+        &series_json(),
+        "direct",
+        utc("2026-12-17T09:00:00Z"),
+        None,
+    )
+    .expect("data builds");
+    assert_eq!(data.time_series[47].start, "23:30");
+    assert_eq!(data.time_series[47].end, "24:00");
+    let res = compare(&data, &[27, 19], Some("2026-12-17"), utc("2026-12-17T09:00:00Z"))
+        .expect("comparison works");
+    assert_eq!(res.slots[47].start, "23:30");
+    assert_eq!(res.slots[47].end, "24:00");
+    assert_eq!(res.windows.last().expect("windows exist").end, "24:00");
 }
 
 #[test]
@@ -411,6 +437,58 @@ fn confirmed_off_subtypes_differ_but_count_as_tie() {
 }
 
 #[test]
+fn compare_windows_split_same_macro_category_when_raw_statuses_differ() {
+    let mut e: Vec<(i64, usize, &str)> = Vec::new();
+    for i in 0..48 {
+        match i {
+            // Both macro-category "probably", but different official states.
+            10 => {
+                e.push((27, i, "POSSIBLE_OUTAGE"));
+                e.push((19, i, "OFF"));
+            }
+            11 => {
+                e.push((27, i, "PROBABLY_OFF"));
+                e.push((19, i, "OFF"));
+            }
+            12 => {
+                e.push((27, i, "OFF"));
+                e.push((19, i, "SURE_OFF"));
+            }
+            13 => {
+                e.push((27, i, "SURE_OFF"));
+                e.push((19, i, "OFF"));
+            }
+            _ => {
+                e.push((27, i, "ON"));
+                e.push((19, i, "ON"));
+            }
+        }
+    }
+    let data = build_with(full_day(&e), "2026-12-17T09:00:00Z");
+    let res = compare_data(&data, &[27, 19], "2026-12-17");
+    // The slots and windows carry exact raw statuses instead of one chip for
+    // the whole merged macro window.
+    for index in [10usize, 11, 12, 13] {
+        let window = res
+            .windows
+            .iter()
+            .find(|w| w.start_index <= index && index <= w.end_index)
+            .expect("index belongs to a window");
+        assert_eq!(window.slot_count, 1, "mixed raw statuses must split window at {index}");
+        assert_eq!(
+            res.slots[index].statuses[0].status,
+            match index {
+                10 => Status::PossibleOutage,
+                11 => Status::ProbablyOff,
+                12 => Status::Off,
+                _ => Status::SureOff,
+            }
+        );
+    }
+    assert_eq!(res.windows.iter().map(|w| w.slot_count).sum::<usize>(), 48);
+}
+
+#[test]
 fn compare_refuses_unpublished_day() {
     let data = build_with(json!([]), "2026-12-17T09:00:00Z");
     let err = compare(&data, &[27, 19], Some("2026-12-17"), utc("2026-12-17T09:00:00Z"))
@@ -680,15 +758,35 @@ fn merge_preserves_five_statuses_with_sure_off_sticky() {
             entry(27, 2, "SURE_OFF"),
             entry(27, 2, "OFF"),
             entry(27, 3, "OFF"),
-            entry(27, 3, "SURE_OFF")
+            entry(27, 3, "SURE_OFF"),
+            // Official app.js initTable: an incoming POSSIBLE_OUTAGE never
+            // overwrites an existing status, while any other incoming status
+            // does (unless the existing status is sticky SURE_OFF).
+            entry(27, 4, "PROBABLY_OFF"),
+            entry(27, 4, "POSSIBLE_OUTAGE"),
+            entry(27, 5, "OFF"),
+            entry(27, 5, "POSSIBLE_OUTAGE"),
+            entry(27, 6, "SURE_OFF"),
+            entry(27, 6, "POSSIBLE_OUTAGE"),
+            entry(27, 7, "POSSIBLE_OUTAGE"),
+            entry(27, 7, "OFF"),
+            entry(27, 8, "POSSIBLE_OUTAGE"),
+            entry(27, 8, "POSSIBLE_OUTAGE")
         ]
     }]);
     let data = build_with(schedules, "2026-12-20T09:00:00Z");
-    // Non-sticky duplicates: the last entry wins.
+    // POSSIBLE_OUTAGE followed by another state: that later state wins.
     assert_eq!(status_of(&data, "2026-12-20", "6.2", 0), Status::ProbablyOff);
     // SURE_OFF is never overwritten by a later entry.
     assert_eq!(status_of(&data, "2026-12-20", "6.2", 1), Status::SureOff);
     assert_eq!(status_of(&data, "2026-12-20", "6.2", 2), Status::SureOff);
+    // A later POSSIBLE_OUTAGE is ignored when a status already exists.
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 3), Status::ProbablyOff);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 4), Status::Off);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 5), Status::SureOff);
+    // POSSIBLE_OUTAGE followed by a different status still lets it overwrite.
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 6), Status::Off);
+    assert_eq!(status_of(&data, "2026-12-20", "6.2", 7), Status::PossibleOutage);
 }
 
 #[test]

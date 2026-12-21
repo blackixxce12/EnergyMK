@@ -145,11 +145,14 @@ private fun plateRes(code: String, light: Boolean): Int {
     }
 }
 
-private fun cellIconRes(code: String, light: Boolean): Int = when (statusKey(code)) {
+internal fun cellIconRes(code: String, light: Boolean): Int = when (statusKey(code)) {
     Statuses.ON -> if (light) R.drawable.widget_ic_lightbulb_green_dark else R.drawable.widget_ic_lightbulb_green
     Statuses.POSSIBLE_OUTAGE ->
         if (light) R.drawable.widget_ic_question_amber_dark else R.drawable.widget_ic_question_amber
     Statuses.PROBABLY_OFF ->
         if (light) R.drawable.widget_ic_swap_amber_dark else R.drawable.widget_ic_swap_amber
-    else -> if (light) R.drawable.widget_ic_power_red_dark else R.drawable.widget_ic_power_red
+    Statuses.SURE_OFF ->
+        if (light) R.drawable.widget_ic_power_red_dark else R.drawable.widget_ic_power_red
+    else ->
+        if (light) R.drawable.widget_ic_power_settings_red_dark else R.drawable.widget_ic_power_settings_red
 }

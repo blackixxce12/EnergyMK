@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +56,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +76,8 @@ import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
 import ua.mk.energy.app.core.kyivSlotDelayMs
+import ua.mk.energy.app.core.normalizedSlotEnd
+import ua.mk.energy.app.core.normalizedSlotStart
 import ua.mk.energy.app.core.queueById
 import ua.mk.energy.app.core.queueTypeLabel
 import ua.mk.energy.app.core.statusCategory
@@ -79,7 +86,6 @@ import ua.mk.energy.app.core.statusDescription
 import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusNextLabel
-import ua.mk.energy.app.core.statusShortLabel
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.transportLabel
 import ua.mk.energy.app.i18n.AppStrings
@@ -179,7 +185,8 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
     val sureOffMinutes = minutesByStatus[Statuses.SURE_OFF] ?: 0
     val uncertainMinutes = possibleMinutes + probablyMinutes
     val listState = rememberLazyListState()
-    val hasSubSchedule = selectedQueue.type == "sub" && selectedDay != null && selectedDay.hasSchedule
+    val isSubQueue = selectedQueue.type == "sub"
+    val hasSubSchedule = isSubQueue && selectedDay != null && selectedDay.hasSchedule
     LaunchedEffect(viewMode, selectedQueue.id, selectedDate) {
         listState.scrollToItem(0)
     }
@@ -221,7 +228,7 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                if (hasSubSchedule) {
+                if (isSubQueue) {
                     item(key = "view-switch") {
                         ScheduleViewSwitch(
                             selected = viewMode,
@@ -229,13 +236,13 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                if (hasSubSchedule && viewMode != ScheduleContentView.TABLE) {
+                if (isSubQueue && viewMode != ScheduleContentView.TABLE) {
                     val day = selectedDay
                     item(key = "clock") {
                         ScheduleClockCard(
                             day = day,
                             queue = selectedQueue,
-                            dateLabel = day.dateLabel,
+                            dateLabel = day?.dateLabel ?: "",
                             timeSeries = data.timeSeries,
                             now = coarseNow,
                             style = if (viewMode == ScheduleContentView.DARK_CLOCKS) {
@@ -245,8 +252,10 @@ fun ScheduleScreen(viewModel: EnergyViewModel, modifier: Modifier = Modifier) {
                             },
                         )
                     }
-                    item(key = "clock-legend") {
-                        StatusLegend()
+                    if (day != null && day.hasSchedule) {
+                        item(key = "clock-legend") {
+                            StatusLegend(clockStyle = true)
+                        }
                     }
                 } else {
                     item(key = "hero") {
@@ -376,41 +385,102 @@ private fun ScheduleViewSwitch(
         ScheduleContentView.CLOCKS to s.scheduleViewClocks,
         ScheduleContentView.DARK_CLOCKS to s.scheduleViewDarkClocks,
     )
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    val largeFont = LocalDensity.current.fontScale >= 1.25f
+    Column(
         modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            options.forEach { (mode, label) ->
-                val isSelected = selected == mode
-                Surface(
-                    onClick = { onSelect(mode) },
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .semantics { this.selected = isSelected },
+        Text(
+            text = s.raw(R.string.schedule_view_switch_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (largeFont) {
+            // Segmented buttons clip long labels at large font scales; wrapping
+            // filter chips keep every option fully readable.
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { selectableGroup() },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                options.forEach { (mode, label) ->
+                    val isSelected = selected == mode
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelect(mode) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        },
+                        leadingIcon = if (isSelected) {
+                            {
+                                MsIcon(
+                                    R.drawable.ic_ms_check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        modifier = Modifier.semantics { role = Role.Tab },
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { selectableGroup() },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    options.forEach { (mode, label) ->
+                        val isSelected = selected == mode
+                        Surface(
+                            onClick = { onSelect(mode) },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    role = Role.Tab
+                                    this.selected = isSelected
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1244,50 +1314,34 @@ private fun DaySummaryCard(
         }
         Spacer(Modifier.height(12.dp))
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackMetrics = LocalDensity.current.fontScale >= 1.3f || maxWidth < 300.dp
+            val stackMetrics = LocalDensity.current.fontScale >= 1.15f || maxWidth < 290.dp
+            val metrics = listOf(
+                Triple(statusFullLabel(s, Statuses.ON), onMinutes, Statuses.ON),
+                Triple(statusFullLabel(s, Statuses.POSSIBLE_OUTAGE), possibleMinutes, Statuses.POSSIBLE_OUTAGE),
+                Triple(statusFullLabel(s, Statuses.PROBABLY_OFF), probablyMinutes, Statuses.PROBABLY_OFF),
+                Triple(statusFullLabel(s, Statuses.OFF), offMinutes, Statuses.OFF),
+                Triple(statusFullLabel(s, Statuses.SURE_OFF), sureOffMinutes, Statuses.SURE_OFF),
+            )
             if (stackMetrics) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SummaryMetricRow(statusFullLabel(s, Statuses.ON), onMinutes, Statuses.ON)
-                    SummaryMetricRow(statusFullLabel(s, Statuses.POSSIBLE_OUTAGE), possibleMinutes, Statuses.POSSIBLE_OUTAGE)
-                    SummaryMetricRow(statusFullLabel(s, Statuses.PROBABLY_OFF), probablyMinutes, Statuses.PROBABLY_OFF)
-                    SummaryMetricRow(statusFullLabel(s, Statuses.OFF), offMinutes, Statuses.OFF)
-                    SummaryMetricRow(statusFullLabel(s, Statuses.SURE_OFF), sureOffMinutes, Statuses.SURE_OFF)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    metrics.forEach { (label, minutes, code) ->
+                        SummaryMetricRow(label, minutes, code)
+                    }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SummaryMetric(
-                            label = statusShortLabel(s, Statuses.ON),
-                            minutes = onMinutes,
-                            code = Statuses.ON,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SummaryMetric(
-                            label = statusShortLabel(s, Statuses.POSSIBLE_OUTAGE),
-                            minutes = possibleMinutes,
-                            code = Statuses.POSSIBLE_OUTAGE,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SummaryMetric(
-                            label = statusShortLabel(s, Statuses.PROBABLY_OFF),
-                            minutes = probablyMinutes,
-                            code = Statuses.PROBABLY_OFF,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SummaryMetric(
-                            label = statusShortLabel(s, Statuses.OFF),
-                            minutes = offMinutes,
-                            code = Statuses.OFF,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SummaryMetric(
-                            label = statusShortLabel(s, Statuses.SURE_OFF),
-                            minutes = sureOffMinutes,
-                            code = Statuses.SURE_OFF,
-                            modifier = Modifier.weight(1f),
-                        )
+                    metrics.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { (label, minutes, code) ->
+                                SummaryMetric(
+                                    label = label,
+                                    minutes = minutes,
+                                    code = code,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -1325,30 +1379,31 @@ private fun DaySummaryCard(
 private fun SummaryMetricRow(label: String, minutes: Int, code: String) {
     val s = LocalAppStrings.current
     val visual = statusVisual(code)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(visual.container),
-            contentAlignment = Alignment.Center,
-        ) {
-            MsIcon(visual.icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = visual.accent)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(visual.container),
+                contentAlignment = Alignment.Center,
+            ) {
+                MsIcon(visual.icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = visual.accent)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
         }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = KyivTime.formatDuration(minutes, s),
             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 34.dp),
         )
     }
 }
@@ -1371,7 +1426,7 @@ private fun SummaryMetric(label: String, minutes: Int, code: String, modifier: M
             Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1383,6 +1438,7 @@ private fun SummaryMetric(label: String, minutes: Int, code: String, modifier: M
             style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1523,8 +1579,8 @@ private fun SlotDetailSheet(
     val code = statuses.getOrElse(slotIndex) { Statuses.ON }
     val visual = statusVisual(code)
     val slot = timeSeries.getOrNull(slotIndex)
-    val start = slot?.start ?: KyivTime.formatSlotBoundaryMinutes(slotIndex * 30)
-    val end = slot?.end ?: KyivTime.formatSlotBoundaryMinutes(slotIndex * 30 + 30)
+    val start = normalizedSlotStart(slotIndex, slot?.start)
+    val end = normalizedSlotEnd(slotIndex, slot?.end)
     val isNow = isLiveToday && now.date == day.date && now.slotIndex == slotIndex
 
     ModalBottomSheet(

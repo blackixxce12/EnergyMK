@@ -23,7 +23,7 @@
     <string name="nset_how_bullet_start">Начало отключения света</string>
     <string name="nset_how_bullet_restore">Восстановление света</string>
     <string name="nset_how_bullet_schedule">Изменение опубликованного графика</string>
-    <string name="nset_how_bullet_uncertainty">Статус «возможно» (неопределённое состояние)</string>
+    <string name="nset_how_bullet_uncertainty">Слоты «Отключение возможно» и «Подача/снятие напряжения»</string>
     <string name="nset_how_bullet_quiet">Тихие часы по киевскому времени</string>
     <string name="nset_how_bullet_profiles">У каждого адреса свои правила и отдельные уведомления</string>
     <string name="nset_how_note_battery">В режиме экономии батареи система может задерживать уведомления. Выберите точный режим или фоновую службу в разделе «Фоновая работа».</string>
@@ -42,7 +42,7 @@
     <string name="nset_flag_start">начало</string>
     <string name="nset_flag_restore">восстановление</string>
     <string name="nset_flag_schedule">изменения графика</string>
-    <string name="nset_flag_uncertainty">«возможно»</string>
+    <string name="nset_flag_uncertainty">неопределённость</string>
     <string name="nset_summary_no_events">Ни одно событие не выбрано</string>
     <!-- %1$s quiet hours start (HH:mm), %2$s quiet hours end (HH:mm) -->
     <string name="nset_summary_quiet">Тихие часы: %1$s–%2$s (по Киеву)</string>

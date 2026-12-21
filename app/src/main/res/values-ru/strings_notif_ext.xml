@@ -8,22 +8,22 @@
     <string name="ne_schedule_change_body">%1$s · очередь %2$s на %3$s\n%4$s</string>
     <string name="ne_change_added_outage">Добавлено отключение: %1$s</string>
     <string name="ne_change_removed_outage">Отменено отключение: %1$s</string>
-    <string name="ne_change_added_uncertainty">Добавлено возможное отключение: %1$s</string>
-    <string name="ne_change_removed_uncertainty">Убрано возможное отключение: %1$s</string>
-    <string name="ne_change_uncertainty_to_outage">Возможное отключение стало отключением: %1$s</string>
-    <string name="ne_change_outage_to_uncertainty">Отключение стало возможным: %1$s</string>
-    <string name="ne_change_detail">Уточнён статус: %1$s</string>
+    <string name="ne_change_added_uncertainty">Добавлена неопределённость: %1$s</string>
+    <string name="ne_change_removed_uncertainty">Убрана неопределённость: %1$s</string>
+    <string name="ne_change_uncertainty_to_outage">Неопределённость стала отключением: %1$s</string>
+    <string name="ne_change_outage_to_uncertainty">Отключение стало неопределённым: %1$s</string>
+    <string name="ne_change_detail">Уточнён статус: %1$s — %2$s → %3$s</string>
     <string name="ne_change_more">Ещё изменений: %1$d</string>
 
     <string name="ne_restore_title">Свет вернулся</string>
     <string name="ne_restore_body">%1$s · очередь %2$s, слот %3$s. Свет есть по графику.\n%4$s</string>
-    <string name="ne_uncertainty_title">Неопределённый статус</string>
-    <string name="ne_uncertainty_body">%1$s · очередь %2$s, слот %3$s. Статус неопределён: отключение возможно или происходит подача/снятие напряжения.\n%4$s</string>
+    <string name="ne_uncertainty_title">Сейчас: %1$s</string>
+    <string name="ne_uncertainty_body">%1$s · очередь %2$s, слот %3$s. Статус: %4$s.\n%5$s</string>
     <string name="ne_outage_start_title">Свет пропал</string>
-    <string name="ne_outage_start_body">%1$s · очередь %2$s. Отключение длится: %3$s.\nСледующее включение: %4$s</string>
+    <string name="ne_outage_start_body">%1$s · очередь %2$s. Сейчас: %3$s. Окно отключения: %4$s.\nСледующее включение: %5$s</string>
 
     <string name="ne_warn_title">Свет пропадёт через %1$d мин</string>
-    <string name="ne_warn_body">%1$s · очередь %2$s\nПрогнозируемое отключение: %3$s\nСледующее включение: %4$s</string>
+    <string name="ne_warn_body">%1$s · очередь %2$s\n%3$s: %4$s\nСледующее включение: %5$s</string>
 
     <string name="ne_monitor_title">Energy MK · мониторинг</string>
     <string name="ne_monitor_placeholder">Обновляем данные графика…</string>

@@ -47,9 +47,11 @@ import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.core.subQueues
 import ua.mk.energy.app.core.notificationTag
 import ua.mk.energy.app.data.UserPrefs
+import ua.mk.energy.app.history.ChangeSummaryRange
 import ua.mk.energy.app.history.NewHistoryVersion
 import ua.mk.energy.app.history.SlotDiffKind
 import ua.mk.energy.app.history.VersionDiff
+import ua.mk.energy.app.history.changeSummaryRanges
 import ua.mk.energy.app.history.diffVersions
 import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.ui.util.KyivTime
@@ -453,36 +455,9 @@ object EnergyNotifications {
     }
 
     private fun buildChangeSummary(s: AppStrings, diff: VersionDiff): String {
-        val lines = ArrayList<String>()
-        val orderedKinds = listOf(
-            SlotDiffKind.ADDED_OUTAGE,
-            SlotDiffKind.REMOVED_OUTAGE,
-            SlotDiffKind.ADDED_UNCERTAINTY,
-            SlotDiffKind.REMOVED_UNCERTAINTY,
-            SlotDiffKind.UNCERTAINTY_TO_OUTAGE,
-            SlotDiffKind.OUTAGE_TO_UNCERTAINTY,
-            SlotDiffKind.DETAIL_CHANGED,
-        )
-        for (kind in orderedKinds) {
-            val slots = diff.slots.filter { it.kind == kind }
-            if (slots.isEmpty()) continue
-            var rangeStart = slots.first()
-            var rangeEnd = slots.first()
-            fun flushRange() {
-                val range = "${rangeStart.start}–${rangeEnd.end}"
-                lines.add(changeLine(s, kind, range))
-            }
-            for (slot in slots.drop(1)) {
-                if (slot.index == rangeEnd.index + 1) {
-                    rangeEnd = slot
-                } else {
-                    flushRange()
-                    rangeStart = slot
-                    rangeEnd = slot
-                }
-            }
-            flushRange()
-        }
+        val lines = changeSummaryRanges(diff).map { entry ->
+            changeLine(s, entry)
+        }.filter { it.isNotBlank() }
         if (lines.isEmpty()) return ""
         if (lines.size <= MAX_CHANGE_LINES) return lines.joinToString("\n")
         val shown = lines.take(MAX_CHANGE_LINES).toMutableList()
@@ -490,15 +465,23 @@ object EnergyNotifications {
         return shown.joinToString("\n")
     }
 
-    private fun changeLine(s: AppStrings, kind: SlotDiffKind, range: String): String = when (kind) {
-        SlotDiffKind.ADDED_OUTAGE -> s.raw(R.string.ne_change_added_outage, range)
-        SlotDiffKind.REMOVED_OUTAGE -> s.raw(R.string.ne_change_removed_outage, range)
-        SlotDiffKind.ADDED_UNCERTAINTY -> s.raw(R.string.ne_change_added_uncertainty, range)
-        SlotDiffKind.REMOVED_UNCERTAINTY -> s.raw(R.string.ne_change_removed_uncertainty, range)
-        SlotDiffKind.UNCERTAINTY_TO_OUTAGE -> s.raw(R.string.ne_change_uncertainty_to_outage, range)
-        SlotDiffKind.OUTAGE_TO_UNCERTAINTY -> s.raw(R.string.ne_change_outage_to_uncertainty, range)
-        SlotDiffKind.DETAIL_CHANGED -> s.raw(R.string.ne_change_detail, range)
-        SlotDiffKind.SAME -> ""
+    private fun changeLine(s: AppStrings, entry: ChangeSummaryRange): String {
+        val range = "${entry.start}–${entry.end}"
+        return when (entry.kind) {
+            SlotDiffKind.ADDED_OUTAGE -> s.raw(R.string.ne_change_added_outage, range)
+            SlotDiffKind.REMOVED_OUTAGE -> s.raw(R.string.ne_change_removed_outage, range)
+            SlotDiffKind.ADDED_UNCERTAINTY -> s.raw(R.string.ne_change_added_uncertainty, range)
+            SlotDiffKind.REMOVED_UNCERTAINTY -> s.raw(R.string.ne_change_removed_uncertainty, range)
+            SlotDiffKind.UNCERTAINTY_TO_OUTAGE -> s.raw(R.string.ne_change_uncertainty_to_outage, range)
+            SlotDiffKind.OUTAGE_TO_UNCERTAINTY -> s.raw(R.string.ne_change_outage_to_uncertainty, range)
+            SlotDiffKind.DETAIL_CHANGED -> s.raw(
+                R.string.ne_change_detail,
+                range,
+                statusFullLabel(s, entry.before),
+                statusFullLabel(s, entry.after),
+            )
+            SlotDiffKind.SAME -> ""
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -612,12 +595,14 @@ object EnergyNotifications {
                     StatusCategory.PROBABLY -> {
                         if (rules.notifyUncertainty) {
                             val nextSentence = buildNextChangeSentence(s, data, statuses, slotIndex, category, now)
-                            val title = s.raw(R.string.ne_uncertainty_title)
+                            val statusLabel = statusFullLabel(s, code)
+                            val title = s.raw(R.string.ne_uncertainty_title, statusLabel)
                             val body = s.raw(
                                 R.string.ne_uncertainty_body,
                                 profileName,
                                 queue.name,
                                 now.currentSlotRange,
+                                statusLabel,
                                 nextSentence,
                             )
                             dispatch(
@@ -657,6 +642,7 @@ object EnergyNotifications {
                                 R.string.ne_outage_start_body,
                                 profileName,
                                 queue.name,
+                                statusFullLabel(s, code),
                                 windowRange,
                                 nextOnLabel,
                             )
@@ -777,6 +763,8 @@ object EnergyNotifications {
         val endSlot: Int,
         /** Calendar date on which the run ends (differs from [date] when crossing midnight). */
         val endDate: String = date,
+        /** Exact official five-state code of the first slot in the run. */
+        val startCode: String,
         val startMs: Long,
         val warnAtMs: Long,
     )
@@ -807,6 +795,9 @@ object EnergyNotifications {
                 } catch (_: Throwable) {
                     continue
                 }
+                val startCode = statusKey(
+                    statusesByDate[run.startDate]?.getOrNull(run.startSlot) ?: Statuses.ON,
+                )
                 val warnAtMs = startMs - rules.warnMinutes * 60_000L
                 result.add(
                     OutageRun(
@@ -817,6 +808,7 @@ object EnergyNotifications {
                         startSlot = run.startSlot,
                         endSlot = run.endSlot,
                         endDate = run.endDate,
+                        startCode = startCode,
                         startMs = startMs,
                         warnAtMs = warnAtMs,
                     ),
@@ -884,6 +876,7 @@ object EnergyNotifications {
                     R.string.ne_warn_body,
                     profileName,
                     run.queue.name,
+                    statusFullLabel(s, run.startCode),
                     windowRange,
                     nextOnLabel,
                 )

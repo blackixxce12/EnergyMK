@@ -126,6 +126,7 @@ fun computeChangeMarkers(
     nowMs: Long,
     existingMarkers: List<CalendarChangeMarker> = emptyList(),
     historyCoveredDates: Set<String> = emptySet(),
+    previousStatusesLegacy: Boolean = false,
 ): List<CalendarChangeMarker> {
     if (previousStatuses.isEmpty()) return emptyList()
     val result = ArrayList<CalendarChangeMarker>()
@@ -153,6 +154,7 @@ fun computeChangeMarkers(
                 transport = data.transport,
                 revisionAt = data.revisionAt,
                 fingerprint = previousFingerprint,
+                legacyCollapsed = previousStatusesLegacy,
             )
             val after = ScheduleVersion(
                 id = 0L,
@@ -312,6 +314,7 @@ object CalendarSyncStore {
     private const val KEY_LAST_CALENDAR_NAME = "last_calendar_name"
     private const val KEY_LAST_ERROR_CODE = "last_error_code"
     private const val KEY_LAST_STATUSES = "last_statuses"
+    private const val KEY_LAST_STATUSES_FORMAT = "last_statuses_format"
     private const val KEY_CHANGE_MARKERS = "last_change_markers"
     private const val KEY_LEGACY_MIGRATED = "legacy_null_package_migrated"
 
@@ -367,6 +370,18 @@ object CalendarSyncStore {
         emptyMap()
     }
 
+    /**
+     * True when the stored fingerprints were written before 1.3.0 (no format
+     * marker), where POSSIBLE_OUTAGE and PROBABLY_OFF were both stored as
+     * PROBABLY_OFF. A successful 1.3.0 sync persists exact statuses and sets
+     * the marker.
+     */
+    fun loadLastStatusesLegacy(context: Context): Boolean = try {
+        prefs(context).getInt(KEY_LAST_STATUSES_FORMAT, 0) == 0
+    } catch (_: Throwable) {
+        false
+    }
+
     fun loadMarkers(context: Context): List<CalendarChangeMarker> = try {
         val raw = prefs(context).getString(KEY_CHANGE_MARKERS, null)
         if (raw.isNullOrBlank()) emptyList() else AppJson.decodeFromString(markersSerializer, raw)
@@ -389,6 +404,7 @@ object CalendarSyncStore {
             putString(KEY_LAST_CALENDAR_NAME, calendarName)
             remove(KEY_LAST_ERROR_CODE)
             putString(KEY_LAST_STATUSES, AppJson.encodeToString(statusesSerializer, statuses))
+            putInt(KEY_LAST_STATUSES_FORMAT, 1)
             putString(KEY_CHANGE_MARKERS, AppJson.encodeToString(markersSerializer, markers))
         }
     }
@@ -411,6 +427,7 @@ object CalendarSyncStore {
         try {
             prefs(context).edit(commit = true) {
                 remove(KEY_LAST_STATUSES)
+                remove(KEY_LAST_STATUSES_FORMAT)
                 remove(KEY_CHANGE_MARKERS)
             }
         } catch (_: Throwable) {
@@ -435,6 +452,7 @@ object CalendarSyncStore {
                 remove(KEY_LAST_CALENDAR_NAME)
                 remove(KEY_LAST_ERROR_CODE)
                 remove(KEY_LAST_STATUSES)
+                remove(KEY_LAST_STATUSES_FORMAT)
                 remove(KEY_CHANGE_MARKERS)
             }
         } catch (_: Throwable) {
@@ -568,6 +586,7 @@ object CalendarSyncManager {
             val profiles = orderedProfiles(prefs)
             val nowMs = System.currentTimeMillis()
             val storedStatuses = CalendarSyncStore.loadLastStatuses(context)
+            val storedStatusesLegacy = CalendarSyncStore.loadLastStatusesLegacy(context)
             val storedMarkers = CalendarSyncStore.loadMarkers(context)
             val historyCoveredDates = historyByQueue.entries.flatMap { (queueId, versions) ->
                 versions.groupBy { it.date }
@@ -584,6 +603,7 @@ object CalendarSyncManager {
                 nowMs = nowMs,
                 existingMarkers = storedMarkers,
                 historyCoveredDates = historyCoveredDates,
+                previousStatusesLegacy = storedStatusesLegacy,
             )
             val mergedMarkers = mergeCalendarMarkers(storedMarkers, newMarkers, nowMs)
             val desired = buildDesiredCalendarEvents(

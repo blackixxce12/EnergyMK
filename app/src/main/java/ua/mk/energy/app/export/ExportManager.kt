@@ -16,6 +16,7 @@ import ua.mk.energy.app.core.AppData
 import ua.mk.energy.app.core.DayData
 import ua.mk.energy.app.core.Statuses
 import ua.mk.energy.app.core.TimeSlot
+import ua.mk.energy.app.core.normalizedSlotEnd
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusesFor
 import ua.mk.energy.app.data.UserPrefs
@@ -396,7 +397,9 @@ object ExportManager {
             profiles = prefs.profiles,
             selectedQueue = ExportSelectedQueue(id = queueId, name = queueName, profileName = profileName),
             compareQueues = prefs.compareQueues,
-            timeSeries = data.timeSeries,
+            timeSeries = data.timeSeries.mapIndexed { index, slot ->
+                slot.copy(end = normalizedSlotEnd(index, slot.end))
+            },
             days = data.days,
             statistics = analytics?.let { ExportStatistics.from(it, queueId, queueName) },
             history = history.map { ExportHistoryVersion.from(it) },

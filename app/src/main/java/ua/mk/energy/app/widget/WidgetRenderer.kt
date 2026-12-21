@@ -298,6 +298,11 @@ internal object WidgetRenderer {
                 views.setTextViewText(R.id.widget_legend_probably, statusShortLabel(s, Statuses.PROBABLY_OFF))
                 views.setTextViewText(R.id.widget_legend_off, statusShortLabel(s, Statuses.OFF))
                 views.setTextViewText(R.id.widget_legend_sure_off, statusShortLabel(s, Statuses.SURE_OFF))
+                views.setContentDescription(R.id.widget_legend_on, statusFullLabel(s, Statuses.ON))
+                views.setContentDescription(R.id.widget_legend_possible, statusFullLabel(s, Statuses.POSSIBLE_OUTAGE))
+                views.setContentDescription(R.id.widget_legend_probably, statusFullLabel(s, Statuses.PROBABLY_OFF))
+                views.setContentDescription(R.id.widget_legend_off, statusFullLabel(s, Statuses.OFF))
+                views.setContentDescription(R.id.widget_legend_sure_off, statusFullLabel(s, Statuses.SURE_OFF))
 
                 // The grid is backed by ScheduleWidgetService. The 2-argument overload is the
                 // stable public API for API 26+; per-instance intents are told apart by their
@@ -443,13 +448,6 @@ internal object WidgetRenderer {
         else -> R.drawable.widget_badge_off
     }
 
-    private fun badgeIconRes(displayKey: String): Int = when (displayKey) {
-        Statuses.ON -> R.drawable.widget_ic_lightbulb_navy
-        Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_ic_question_navy
-        Statuses.PROBABLY_OFF -> R.drawable.widget_ic_swap_navy
-        else -> R.drawable.widget_ic_power_navy
-    }
-
     private fun openAppIntent(context: Context, profileId: String): Intent =
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -551,4 +549,13 @@ internal object WidgetRenderer {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             data = "energywidget://schedule/$appWidgetId/$token".toUri()
         }
+}
+
+/** Badge glyph per official status; OFF and SURE_OFF intentionally differ. */
+internal fun badgeIconRes(displayKey: String): Int = when (statusKey(displayKey)) {
+    Statuses.ON -> R.drawable.widget_ic_lightbulb_navy
+    Statuses.POSSIBLE_OUTAGE -> R.drawable.widget_ic_question_navy
+    Statuses.PROBABLY_OFF -> R.drawable.widget_ic_swap_navy
+    Statuses.SURE_OFF -> R.drawable.widget_ic_power_navy
+    else -> R.drawable.widget_ic_power_settings_navy
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -39,9 +41,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import kotlin.math.cos
@@ -112,12 +117,13 @@ private val LightClockPalette = ClockPalette(
     textPrimary = Color(0xFF14202B),
     textSecondary = Color(0xFF4B5A67),
     hourLabel = Color(0xFF5D6670),
-    dialBorder = Color(0xFFCED4DA),
-    innerDialBorder = Color(0xFFE2E7EC),
+    dialBorder = Color(0xFFB9C2CB),
+    innerDialBorder = Color(0xFFCED6DD),
     hand = Color(0xFF104C8C),
     queuePlate = Color(0xFFFFFFFF),
     queueText = Color(0xFF14202B),
-    rayOutline = Color(0x33212529),
+    // 4.27:1 against white so pale official ray fills keep a visible boundary.
+    rayOutline = Color(0xFF6E7C8A),
     divider = Color(0xFFDCE2E8),
     rowBackground = Color(0xFFF4F6F9),
 )
@@ -196,9 +202,12 @@ fun ScheduleClockCard(
     val statuses = remember(day, queue.id) { day.statusesFor(queue.id) }
     val spans = remember(statuses, timeSeries) { spansFor(statuses, timeSeries) }
     val referenceSlot = now.slotIndex.coerceIn(0, Statuses.SLOT_COUNT - 1)
-    val focus = remember(spans, referenceSlot) { spans.firstOrNull { referenceSlot in it.startIndex..it.endIndex } }
+    val focus = remember(statuses, timeSeries, referenceSlot) {
+        clockFocusSpan(statuses, referenceSlot, timeSeries)
+    }
     val focusStatus = focus?.rawCode ?: statusKey(statuses.getOrElse(referenceSlot) { Statuses.ON })
     val focusText = focus?.let { s.clockCurrentInterval(it.start, it.end, statusFullLabel(s, it.rawCode)) }
+    val focusRange = focus?.let { it.startIndex..it.endIndex }
     val queueLabel = s.clockQueueLabel(queue.name)
     val a11y = s.clockA11y(
         queueLabel,
@@ -208,8 +217,10 @@ fun ScheduleClockCard(
     )
     var intervalsExpanded by rememberSaveable { mutableStateOf(false) }
     val textMeasurer = rememberTextMeasurer()
+    val hourFontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
     val zdt = remember(now.epochMs) { Instant.ofEpochMilli(now.epochMs).atZone(KyivTime.zone) }
     val minuteOfDay = zdt.hour * 60 + zdt.minute + zdt.second / 60f
+    val isToday = day.date == now.date
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -234,7 +245,7 @@ fun ScheduleClockCard(
                         val rayOuter = outer * 0.78f
                         val hourRadius = outer * 0.90f
                         val rayWidth = outer * 0.075f
-                        val rayOutlineWidth = rayWidth + 1.2.dp.toPx()
+                        val rayOutlineWidth = rayWidth + 1.4.dp.toPx()
 
                         drawCircle(
                             color = palette.dialBorder,
@@ -261,11 +272,12 @@ fun ScheduleClockCard(
                             val sinA = sin(angle).toFloat()
                             val start = Offset(center.x + rayInner * cosA, center.y + rayInner * sinA)
                             val end = Offset(center.x + rayOuter * cosA, center.y + rayOuter * sinA)
+                            val focused = focusRange?.contains(i) == true
                             drawLine(
-                                color = palette.rayOutline,
+                                color = if (focused) palette.hand else palette.rayOutline,
                                 start = start,
                                 end = end,
-                                strokeWidth = rayOutlineWidth,
+                                strokeWidth = if (focused) rayOutlineWidth + 1.2.dp.toPx() else rayOutlineWidth,
                                 cap = StrokeCap.Round,
                             )
                             drawLine(
@@ -277,7 +289,9 @@ fun ScheduleClockCard(
                             )
                         }
 
-                        val hourFontSize = (outer * 0.068f).toSp()
+                        // Keep the physical glyph size tied to fontScale (px -> sp
+                        // roundtrip in drawText cancels density unless scaled here).
+                        val hourFontSize = (outer * 0.068f * hourFontScale).toSp()
                         for (hour in 0..23) {
                             val angle = Math.toRadians(hour * 15.0 - 90.0)
                             val position = Offset(
@@ -322,17 +336,33 @@ fun ScheduleClockCard(
                         color = palette.queuePlate,
                         contentColor = palette.queueText,
                         border = BorderStroke(1.dp, palette.dialBorder.copy(alpha = 0.35f)),
-                        modifier = Modifier.clearAndSetSemantics { },
+                        modifier = Modifier
+                            .widthIn(max = dialSize * 0.44f)
+                            .clearAndSetSemantics { },
                     ) {
                         Text(
                             text = queueLabel,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
                 }
+            }
+            if (!isToday) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.raw(R.string.clock_other_day_note, dateLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { heading() },
+                )
             }
             if (focusText != null) {
                 Spacer(Modifier.height(4.dp))
@@ -341,7 +371,9 @@ fun ScheduleClockCard(
                     style = MaterialTheme.typography.bodyLarge,
                     color = palette.textPrimary,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { heading() },
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -355,7 +387,12 @@ fun ScheduleClockCard(
                     .heightIn(min = 48.dp)
                     .semantics {
                         role = Role.Button
-                        stateDescription = if (intervalsExpanded) s.clockIntervalsHide else s.clockIntervalsShow
+                        contentDescription = s.clockIntervalsTitle
+                        stateDescription = if (intervalsExpanded) {
+                            s.raw(R.string.clock_intervals_expanded)
+                        } else {
+                            s.raw(R.string.clock_intervals_collapsed)
+                        }
                     },
             ) {
                 Row(
@@ -373,12 +410,14 @@ fun ScheduleClockCard(
                         text = s.clockIntervalsTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clearAndSetSemantics { },
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = if (intervalsExpanded) s.clockIntervalsHide else s.clockIntervalsShow,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
+                        modifier = Modifier.clearAndSetSemantics { },
                     )
                 }
             }
@@ -399,12 +438,25 @@ fun ScheduleClockCard(
 @Composable
 private fun ClockIntervalRow(span: StatusSpan, palette: ClockPalette) {
     val s = LocalAppStrings.current
+    val visual = statusVisual(span.rawCode)
     val rayColor = clockRayColor(span.rawCode)
+    val statusLabel = statusFullLabel(s, span.rawCode)
+    val durationLabel = KyivTime.formatDuration(span.minutes, s)
+    val intervalRange = "${span.start}–${span.end}"
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = palette.rowBackground,
         contentColor = palette.textPrimary,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clearAndSetSemantics {
+                contentDescription = s.raw(
+                    R.string.clock_interval_a11y,
+                    intervalRange,
+                    statusLabel,
+                    durationLabel,
+                )
+            },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -412,31 +464,45 @@ private fun ClockIntervalRow(span: StatusSpan, palette: ClockPalette) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 26.dp, height = 18.dp)
+                    .size(width = 26.dp, height = 20.dp)
                     .clip(RoundedCornerShape(5.dp))
                     .background(rayColor)
                     .border(1.dp, palette.rayOutline, RoundedCornerShape(5.dp)),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                MsIcon(
+                    visual.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = Color(0xFF14202B),
+                )
+            }
             Spacer(Modifier.width(9.dp))
-            Text(
-                text = "${span.start}–${span.end}",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary,
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = statusFullLabel(s, span.rawCode),
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = KyivTime.formatDuration(span.minutes, s),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textSecondary,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = intervalRange,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = durationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                    )
+                }
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textPrimary,
+                )
+            }
         }
     }
 }

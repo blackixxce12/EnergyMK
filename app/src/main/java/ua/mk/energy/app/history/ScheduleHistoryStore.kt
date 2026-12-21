@@ -52,12 +52,58 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         db.execSQL(
             "CREATE INDEX $INDEX_CAPTURED_AT ON $TABLE_VERSIONS ($COL_CAPTURED_AT)",
         )
+        createLegacyTables(db)
+        markLegacyInitialized(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Keep DB_VERSION = 1 until explicit, version-preserving migrations
         // (ALTER TABLE / copy-into-new-table) are added for each version step.
         // Never drop stored history on upgrade.
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        ensureLegacyMarker(db)
+    }
+
+    /**
+     * Adds the auxiliary 1.3.0 tables without changing DB_VERSION or touching
+     * the `versions` columns: old 1.2.0 builds ignore them, and history rows
+     * are never dropped. Rows that existed before the first 1.3.0 open are
+     * recorded in `legacy_versions`: their `PROBABLY_OFF` could mean either
+     * `POSSIBLE_OUTAGE` or `PROBABLY_OFF`.
+     */
+    private fun createLegacyTables(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS $TABLE_LEGACY_VERSIONS (" +
+                "$COL_VERSION_ID INTEGER PRIMARY KEY)",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS $TABLE_META (" +
+                "$COL_META_KEY TEXT PRIMARY KEY, $COL_META_VALUE TEXT NOT NULL)",
+        )
+    }
+
+    private fun markLegacyInitialized(db: SQLiteDatabase) {
+        db.execSQL(
+            "INSERT OR REPLACE INTO $TABLE_META ($COL_META_KEY, $COL_META_VALUE) VALUES (?, '1')",
+            arrayOf(META_LEGACY_INITIALIZED),
+        )
+    }
+
+    private fun ensureLegacyMarker(db: SQLiteDatabase) {
+        createLegacyTables(db)
+        val initialized = db.rawQuery(
+            "SELECT 1 FROM $TABLE_META WHERE $COL_META_KEY = ?",
+            arrayOf(META_LEGACY_INITIALIZED),
+        ).use { it.moveToFirst() }
+        if (initialized) return
+        db.execSQL(
+            "INSERT OR IGNORE INTO $TABLE_LEGACY_VERSIONS ($COL_VERSION_ID) " +
+                "SELECT $COL_ID FROM $TABLE_VERSIONS",
+        )
+        markLegacyInitialized(db)
     }
 
     /**
@@ -99,6 +145,40 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
                         val fingerprint = statusFingerprint(statuses)
                         val previous = latestVersion(db, queueId, day.date)
                         if (previous != null && previous.fingerprint == fingerprint) continue
+
+                        // First exact refresh after upgrading from 1.2.0 when the
+                        // schedule itself did not change: promote the latest legacy
+                        // row in place instead of inserting a fake republish. This
+                        // avoids spurious history-change notifications and calendar
+                        // change events for POSSIBLE_OUTAGE vs PROBABLY_OFF.
+                        if (previous != null &&
+                            previous.legacyCollapsed &&
+                            isLegacyRefinement(previous.fingerprint, statuses)
+                        ) {
+                            val promoted = ContentValues().apply {
+                                put(COL_STATUSES, fingerprint)
+                                put(COL_FINGERPRINT, fingerprint)
+                                put(COL_FETCHED_AT, data.fetchedAt)
+                                put(COL_TRANSPORT, data.transport)
+                                if (data.revisionAt != null) {
+                                    put(COL_REVISION_AT, data.revisionAt)
+                                } else {
+                                    putNull(COL_REVISION_AT)
+                                }
+                            }
+                            db.update(
+                                TABLE_VERSIONS,
+                                promoted,
+                                "$COL_ID = ?",
+                                arrayOf(previous.id.toString()),
+                            )
+                            db.delete(
+                                TABLE_LEGACY_VERSIONS,
+                                "$COL_VERSION_ID = ?",
+                                arrayOf(previous.id.toString()),
+                            )
+                            continue
+                        }
 
                         val values = ContentValues().apply {
                             put(COL_QUEUE_ID, queueId)
@@ -144,15 +224,42 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
     /** Versions for one queue/day, oldest first. */
     fun versions(queueId: Long, date: String): List<ScheduleVersion> = synchronized(LOCK) {
         val result = ArrayList<ScheduleVersion>()
-        readableDatabase.rawQuery(
+        val db = readableDatabase
+        val legacyIds = legacyVersionIds(db)
+        db.rawQuery(
             "SELECT $ALL_COLUMNS FROM $TABLE_VERSIONS " +
                 "WHERE $COL_QUEUE_ID = ? AND $COL_DATE = ? " +
                 "ORDER BY $COL_ID ASC",
             arrayOf(queueId.toString(), date),
         ).use { cursor ->
-            while (cursor.moveToNext()) result += readVersion(cursor)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(cursor.getColumnIndexOrThrow(COL_ID))
+                result += readVersion(cursor, legacy = id in legacyIds)
+            }
         }
         result
+    }
+
+    private fun legacyVersionIds(db: SQLiteDatabase): Set<Long> {
+        val ids = HashSet<Long>()
+        try {
+            db.rawQuery("SELECT $COL_VERSION_ID FROM $TABLE_LEGACY_VERSIONS", null).use { cursor ->
+                while (cursor.moveToNext()) ids += cursor.getLong(0)
+            }
+        } catch (_: Throwable) {
+            // Missing auxiliary table on a legacy DB path is treated as no flags;
+            // ensureLegacyMarker normally creates it in onOpen().
+        }
+        return ids
+    }
+
+    private fun isLegacyVersion(db: SQLiteDatabase, id: Long): Boolean = try {
+        db.rawQuery(
+            "SELECT 1 FROM $TABLE_LEGACY_VERSIONS WHERE $COL_VERSION_ID = ? LIMIT 1",
+            arrayOf(id.toString()),
+        ).use { it.moveToFirst() }
+    } catch (_: Throwable) {
+        false
     }
 
     /** Distinct dates with stored history for [queueId], newest date first. */
@@ -207,7 +314,9 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
                 "ORDER BY $COL_ID DESC LIMIT 1",
             arrayOf(queueId.toString(), date),
         ).use { cursor ->
-            return if (cursor.moveToFirst()) readVersion(cursor) else null
+            if (!cursor.moveToFirst()) return null
+            val id = cursor.getLong(cursor.getColumnIndexOrThrow(COL_ID))
+            return readVersion(cursor, legacy = isLegacyVersion(db, id))
         }
     }
 
@@ -232,7 +341,7 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         db.delete(TABLE_VERSIONS, "$COL_CAPTURED_AT < ?", arrayOf(cutoff.toString()))
     }
 
-    private fun readVersion(cursor: Cursor): ScheduleVersion {
+    private fun readVersion(cursor: Cursor, legacy: Boolean): ScheduleVersion {
         val statuses = parseStatuses(cursor.getString(cursor.getColumnIndexOrThrow(COL_STATUSES)))
         val revisionIndex = cursor.getColumnIndexOrThrow(COL_REVISION_AT)
         val revisionAt = if (cursor.isNull(revisionIndex)) {
@@ -252,6 +361,7 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
             revisionAt = revisionAt,
             fingerprint = cursor.getString(cursor.getColumnIndexOrThrow(COL_FINGERPRINT))
                 ?: statusFingerprint(statuses),
+            legacyCollapsed = legacy,
         )
     }
 
@@ -269,6 +379,12 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         private const val RETENTION_MS = RETENTION_DAYS * 24L * 60L * 60L * 1000L
 
         private const val TABLE_VERSIONS = "versions"
+        private const val TABLE_LEGACY_VERSIONS = "legacy_versions"
+        private const val TABLE_META = "history_meta"
+        private const val COL_VERSION_ID = "version_id"
+        private const val COL_META_KEY = "key"
+        private const val COL_META_VALUE = "value"
+        private const val META_LEGACY_INITIALIZED = "legacy_initialized"
         private const val COL_ID = "id"
         private const val COL_QUEUE_ID = "queue_id"
         private const val COL_QUEUE_NAME = "queue_name"

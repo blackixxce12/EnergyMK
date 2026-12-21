@@ -233,7 +233,11 @@ fun StatusBadge(
 ) {
     val visual = statusVisual(code)
     Surface(
-        modifier = modifier,
+        modifier = if (short) {
+            modifier.clearAndSetSemantics { contentDescription = visual.label }
+        } else {
+            modifier
+        },
         shape = RoundedCornerShape(9.dp),
         color = visual.container,
         contentColor = visual.onContainer,
@@ -262,8 +266,9 @@ fun QueueStatusChip(
     modifier: Modifier = Modifier,
 ) {
     val visual = statusVisual(code)
+    val description = "$queueName · ${visual.label}"
     Surface(
-        modifier = modifier,
+        modifier = modifier.clearAndSetSemantics { contentDescription = description },
         shape = RoundedCornerShape(9.dp),
         color = visual.container,
         contentColor = visual.onContainer,
@@ -289,33 +294,36 @@ fun QueueStatusChip(
 }
 
 @Composable
-fun StatusLegend(modifier: Modifier = Modifier) {
+fun StatusLegend(modifier: Modifier = Modifier, clockStyle: Boolean = false) {
     val s = LocalAppStrings.current
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        LegendItem(Statuses.ON, s.legendOn)
-        LegendItem(Statuses.POSSIBLE_OUTAGE, s.legendPossible)
-        LegendItem(Statuses.PROBABLY_OFF, s.legendProbably)
-        LegendItem(Statuses.OFF, s.legendOff)
-        LegendItem(Statuses.SURE_OFF, s.legendSureOff)
+        LegendItem(Statuses.ON, s.legendOn, clockStyle)
+        LegendItem(Statuses.POSSIBLE_OUTAGE, s.legendPossible, clockStyle)
+        LegendItem(Statuses.PROBABLY_OFF, s.legendProbably, clockStyle)
+        LegendItem(Statuses.OFF, s.legendOff, clockStyle)
+        LegendItem(Statuses.SURE_OFF, s.legendSureOff, clockStyle)
     }
 }
 
 @Composable
-private fun LegendItem(code: String, label: String) {
+private fun LegendItem(code: String, label: String, clockStyle: Boolean = false) {
     val visual = statusVisual(code)
+    val swatchColor = if (clockStyle) clockRayColor(code) else visual.container
+    val swatchBorder = if (clockStyle) Color(0xFF6E7C8A) else visual.accent.copy(alpha = 0.5f)
+    val iconTint = if (clockStyle) Color(0xFF14202B) else visual.accent
     Row(verticalAlignment = Alignment.CenterVertically) {
         Surface(
             shape = RoundedCornerShape(5.dp),
-            color = visual.container,
-            border = BorderStroke(1.dp, visual.accent.copy(alpha = 0.5f)),
+            color = swatchColor,
+            border = BorderStroke(1.dp, swatchBorder),
             modifier = Modifier.size(18.dp),
         ) {
             androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                MsIcon(visual.icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = visual.accent)
+                MsIcon(visual.icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = iconTint)
             }
         }
         Spacer(Modifier.width(6.dp))

@@ -367,10 +367,20 @@ pub fn compare(
             let m = i as i64 * SLOT_MINUTES;
             format!("{:02}:{:02}", m / 60, m % 60)
         });
-        let end = ts.map(|t| t.end.clone()).unwrap_or_else(|| {
-            let m = (i as i64 + 1) * SLOT_MINUTES;
-            format!("{:02}:{:02}", (m / 60) % 24, m % 60)
-        });
+        let end = match ts {
+            Some(t) if i + 1 == SLOT_COUNT && (t.end == "00:00" || t.end == "24:00") => {
+                "24:00".to_string()
+            }
+            Some(t) => t.end.clone(),
+            None => {
+                let m = (i as i64 + 1) * SLOT_MINUTES;
+                if i + 1 == SLOT_COUNT {
+                    "24:00".to_string()
+                } else {
+                    format!("{:02}:{:02}", (m / 60), m % 60)
+                }
+            }
+        };
         let kind = slot_kind(&status_values).to_string();
         slots.push(SlotComparison {
             index: i,
@@ -384,15 +394,30 @@ pub fn compare(
         });
     }
 
-    // --- windows: consecutive slots with the same kind and the same sets --
+    // --- windows: consecutive slots with the same kind, same sets and same
+    // raw five-state statuses per queue. Splitting on raw statuses keeps the
+    // window's displayed statuses truthful (e.g. POSSIBLE_OUTAGE vs
+    // PROBABLY_OFF, or OFF vs SURE_OFF, inside one macro category).
     let mut windows: Vec<CompareWindow> = Vec::new();
     for slot in &slots {
+        let prev_raw_matches = windows
+            .last()
+            .and_then(|w| slots.get(w.end_index))
+            .is_some_and(|prev| {
+                prev.statuses.len() == slot.statuses.len()
+                    && prev
+                        .statuses
+                        .iter()
+                        .zip(slot.statuses.iter())
+                        .all(|(a, b)| a.queue_id == b.queue_id && a.status == b.status)
+            });
         let can_extend = windows.last().is_some_and(|w| {
             w.end_index + 1 == slot.index
                 && w.kind == slot.kind
                 && ids_equal(&w.on_ids, &slot.on_ids)
                 && ids_equal(&w.off_ids, &slot.off_ids)
                 && ids_equal(&w.probably_ids, &slot.probably_ids)
+                && prev_raw_matches
         });
         if can_extend {
             let w = windows.last_mut().expect("checked above");
