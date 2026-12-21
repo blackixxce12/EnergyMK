@@ -158,6 +158,10 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
                             val promoted = ContentValues().apply {
                                 put(COL_STATUSES, fingerprint)
                                 put(COL_FINGERPRINT, fingerprint)
+                                // Re-anchor retention to the exact refresh so a
+                                // promoted legacy row is not pruned immediately
+                                // in the same transaction (or soon after).
+                                put(COL_CAPTURED_AT, capturedAtMs)
                                 put(COL_FETCHED_AT, data.fetchedAt)
                                 put(COL_TRANSPORT, data.transport)
                                 if (data.revisionAt != null) {
@@ -293,7 +297,13 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
 
     fun clearAll() {
         synchronized(LOCK) {
-            writableDatabase.delete(TABLE_VERSIONS, null, null)
+            val db = writableDatabase
+            db.delete(TABLE_VERSIONS, null, null)
+            try {
+                db.delete(TABLE_LEGACY_VERSIONS, null, null)
+            } catch (_: Throwable) {
+                // Auxiliary table may be absent on an old/partial DB path.
+            }
         }
     }
 
@@ -335,10 +345,25 @@ class ScheduleHistoryStore(context: Context) : SQLiteOpenHelper(
         ).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
         }
-        if (maxCapturedAt == null || nowMs < maxCapturedAt) return
+        if (maxCapturedAt == null || nowMs < maxCapturedAt) {
+            pruneLegacyOrphans(db)
+            return
+        }
         // Drop rows captured more than RETENTION_DAYS days before this observation.
         val cutoff = nowMs - RETENTION_MS
         db.delete(TABLE_VERSIONS, "$COL_CAPTURED_AT < ?", arrayOf(cutoff.toString()))
+        pruneLegacyOrphans(db)
+    }
+
+    private fun pruneLegacyOrphans(db: SQLiteDatabase) {
+        try {
+            db.execSQL(
+                "DELETE FROM $TABLE_LEGACY_VERSIONS WHERE $COL_VERSION_ID NOT IN (" +
+                    "SELECT $COL_ID FROM $TABLE_VERSIONS)",
+            )
+        } catch (_: Throwable) {
+            // Auxiliary table may be absent on an old/partial DB path.
+        }
     }
 
     private fun readVersion(cursor: Cursor, legacy: Boolean): ScheduleVersion {

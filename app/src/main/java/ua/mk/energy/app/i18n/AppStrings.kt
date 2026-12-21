@@ -271,6 +271,7 @@ class AppStrings(private val res: Resources, val languageTag: String = AppLangua
     fun pairDetailsClear(p1: String): String = res.getString(R.string.pair_details_clear, p1)
     fun pairDetailsWeak(p1: String): String = res.getString(R.string.pair_details_weak, p1)
     fun pairDetailsUncertain(p1: String): String = res.getString(R.string.pair_details_uncertain, p1)
+    fun pairDetailsRawDiff(p1: String): String = res.getString(R.string.pair_details_raw_diff, p1)
     val pairLegBothOn: String = res.getString(R.string.pair_leg_both_on)
     fun pairLegABetter(p1: String): String = res.getString(R.string.pair_leg_a_better, p1)
     fun pairLegBBetter(p1: String): String = res.getString(R.string.pair_leg_b_better, p1)

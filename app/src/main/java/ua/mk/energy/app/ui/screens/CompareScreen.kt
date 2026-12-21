@@ -1012,6 +1012,9 @@ private fun PairCard(pair: PairwiseStats, statsById: Map<Long, QueueStats>) {
             add(s.pairDetailsWeak(weak.joinToString(", ")))
         }
         add(s.pairDetailsUncertain(KyivTime.formatDuration(pair.uncertainMinutes, s)))
+        if (pair.tieRawDiffSlots > 0) {
+            add(s.pairDetailsRawDiff(s.slotsCount(pair.tieRawDiffSlots)))
+        }
     }
 
     EnergyCard(contentPadding = PaddingValues(14.dp)) {

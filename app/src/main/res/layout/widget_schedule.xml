@@ -30,9 +30,9 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:paddingStart="12dp"
-            android:paddingTop="8dp"
+            android:paddingTop="6dp"
             android:paddingEnd="10dp"
-            android:paddingBottom="6dp">
+            android:paddingBottom="4dp">
 
             <!-- Header: brand badge, title, queue pill; space reserved on end for refresh touch target -->
             <LinearLayout
@@ -91,7 +91,7 @@
                 android:id="@+id/widget_schedule_date"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
@@ -104,7 +104,7 @@
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="7dp"
+        android:layout_marginTop="4dp"
         android:layout_weight="1">
 
         <LinearLayout
@@ -271,8 +271,8 @@
             <GridView
                 android:id="@+id/widget_schedule_grid"
                 android:layout_width="match_parent"
-                android:layout_height="90dp"
-                android:layout_marginTop="7dp"
+                android:layout_height="78dp"
+                android:layout_marginTop="4dp"
                 android:cacheColorHint="@android:color/transparent"
                 android:clipToPadding="false"
                 android:fadingEdge="none"
@@ -284,7 +284,7 @@
                 android:padding="0dp"
                 android:scrollbars="none"
                 android:stretchMode="columnWidth"
-                android:verticalSpacing="3dp" />
+                android:verticalSpacing="2dp" />
 
             <!-- Legend: five official statuses in two rows so long labels stay
                  readable at 220-250dp and larger font scales. Full descriptions
@@ -293,7 +293,7 @@
                 android:id="@+id/widget_schedule_legend_row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:orientation="vertical">
 
                 <LinearLayout

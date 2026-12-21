@@ -11,6 +11,8 @@
     <!-- %1$s window start, %2$s window end, %3$s queue name, %4$s profile name -->
     <string name="expdata_desc_outage">Відключення за графіком: %1$s–%2$s\nЧерга: %3$s\nПрофіль: %4$s\nДжерело: off.energy.mk.ua</string>
     <string name="expdata_desc_restore">Відновлення за графіком: %1$s–%2$s\nЧерга: %3$s\nПрофіль: %4$s\nДжерело: off.energy.mk.ua</string>
+    <!-- %1$s official five-state label(s) of the outage window -->
+    <string name="expdata_status_line">Статус: %1$s</string>
     <!-- %1$s ISO date (yyyy-MM-dd) -->
     <string name="expdata_desc_change_header">Графік на %1$s змінено</string>
 

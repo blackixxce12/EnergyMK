@@ -58,6 +58,15 @@ data class CalendarChangeMarker(
 
 const val CALENDAR_CHANGE_PREFIX = "change"
 const val CALENDAR_MARKER_MAX = 60
+
+/**
+ * Snapshot statuses are exact only when they came from a network refresh (or a
+ * restored 1.3.0 cache) rather than the offline/cache-first snapshot, which on
+ * the first launch after upgrading from 1.1.0/1.2.0 may still hold pre-1.3
+ * collapsed codes.
+ */
+fun statusFormatIsExact(fromCache: Boolean, transport: String, dataTransport: String): Boolean =
+    !fromCache && transport != "cache" && dataTransport != "cache"
 const val CALENDAR_MARKER_TTL_DAYS = 21L
 private const val DAY_MS = 24L * 60L * 60L * 1000L
 
@@ -397,6 +406,8 @@ object CalendarSyncStore {
         calendarName: String,
         statuses: Map<String, String>,
         markers: List<CalendarChangeMarker>,
+        /** False when [statuses] came from a pre-1.3 legacy cache; keeps upgrade suppression active. */
+        exactFormat: Boolean = true,
     ) {
         prefs(context).edit(commit = true) {
             putLong(KEY_LAST_SYNCED_AT, syncedAtMs)
@@ -404,7 +415,7 @@ object CalendarSyncStore {
             putString(KEY_LAST_CALENDAR_NAME, calendarName)
             remove(KEY_LAST_ERROR_CODE)
             putString(KEY_LAST_STATUSES, AppJson.encodeToString(statusesSerializer, statuses))
-            putInt(KEY_LAST_STATUSES_FORMAT, 1)
+            putInt(KEY_LAST_STATUSES_FORMAT, if (exactFormat) 1 else 0)
             putString(KEY_CHANGE_MARKERS, AppJson.encodeToString(markersSerializer, markers))
         }
     }
@@ -556,10 +567,11 @@ object CalendarSyncManager {
         prefs: UserPrefs,
         data: AppData,
         historyByQueue: Map<Long, List<ScheduleVersion>> = emptyMap(),
+        statusesExact: Boolean = true,
     ): CalendarSyncResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext ?: context
         syncMutex.withLock {
-            syncInternal(appContext, prefs, data, historyByQueue)
+            syncInternal(appContext, prefs, data, historyByQueue, statusesExact)
         }
     }
 
@@ -568,6 +580,7 @@ object CalendarSyncManager {
         prefs: UserPrefs,
         data: AppData,
         historyByQueue: Map<Long, List<ScheduleVersion>>,
+        statusesExact: Boolean,
     ): CalendarSyncResult {
         CalendarSyncStore.setSyncing(true)
         try {
@@ -645,6 +658,7 @@ object CalendarSyncManager {
                 calendarName = calendar.name,
                 statuses = statuses,
                 markers = mergedMarkers,
+                exactFormat = statusesExact,
             )
             if (legacyMigration) {
                 CalendarSyncStore.markLegacyMigrationDone(context)
@@ -677,7 +691,12 @@ object CalendarSyncManager {
      * still granted. Returns null when no sync was attempted (or it failed
      * unexpectedly); never throws except for coroutine cancellation.
      */
-    suspend fun autoSyncIfNeeded(context: Context, prefs: UserPrefs, data: AppData): CalendarSyncResult? {
+    suspend fun autoSyncIfNeeded(
+        context: Context,
+        prefs: UserPrefs,
+        data: AppData,
+        statusesExact: Boolean = true,
+    ): CalendarSyncResult? {
         val appContext = context.applicationContext ?: context
         val state = loadState(appContext)
         if (state.lastSyncedAtMs <= 0L) return null
@@ -699,7 +718,7 @@ object CalendarSyncManager {
                     // Closing the helper is best effort.
                 }
             }
-            sync(appContext, prefs, data, historyByQueue)
+            sync(appContext, prefs, data, historyByQueue, statusesExact)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (_: Throwable) {

@@ -73,6 +73,49 @@ fun kyivSlotDelayMs(
     return (target - nowEpochMs).coerceAtLeast(0L)
 }
 
+/** True when a half-open slot range collapses to zero/negative length (DST gap). */
+fun isZeroLengthKyivSlotRange(
+    startDate: String,
+    startSlot: Int,
+    endDate: String,
+    endSlot: Int,
+    zone: ZoneId = KyivTime.zone,
+): Boolean = try {
+    !kyivSlotBoundaryInstant(endDate, endSlot, zone)
+        .isAfter(kyivSlotBoundaryInstant(startDate, startSlot, zone))
+} catch (_: Throwable) {
+    true
+}
+
+/**
+ * Exact five-state codes of all slots in the half-open run
+ * `[startDate startSlot, endDate endSlot)`, preserving first-seen order.
+ */
+fun kyivSlotRangeStatusCodes(
+    startDate: String,
+    startSlot: Int,
+    endDate: String,
+    endSlot: Int,
+    statusesByDate: Map<String, List<String>>,
+): List<String> {
+    val start = runCatching { LocalDate.parse(startDate) }.getOrNull() ?: return emptyList()
+    val end = runCatching { LocalDate.parse(endDate) }.getOrNull() ?: return emptyList()
+    if (end.isBefore(start)) return emptyList()
+    val codes = LinkedHashSet<String>()
+    var date = start
+    var guard = 0
+    while (!date.isAfter(end) && guard++ < 366) {
+        val statuses = statusesByDate[date.toString()] ?: break
+        val from = if (date == start) startSlot.coerceIn(0, Statuses.SLOT_COUNT) else 0
+        val to = if (date == end) endSlot.coerceIn(0, Statuses.SLOT_COUNT) else Statuses.SLOT_COUNT
+        for (index in from until to) {
+            codes.add(statusKey(statuses.getOrElse(index) { Statuses.ON }))
+        }
+        date = date.plusDays(1)
+    }
+    return codes.toList()
+}
+
 /**
  * One maximal confirmed-OFF run merged across consecutive published calendar
  * days. [endSlot] is exclusive on [endDate] (0..[Statuses.SLOT_COUNT]).

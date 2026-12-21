@@ -25,8 +25,9 @@ data class ScheduleVersion(
     val revisionAt: String? = null,
     val fingerprint: String = "",
     /**
-     * True for history rows captured by 1.2.0 or earlier, where
-     * `POSSIBLE_OUTAGE` and `PROBABLY_OFF` were both stored as `PROBABLY_OFF`.
+     * True for history rows captured before 1.3.0:
+     * - 1.2.0 stored both `POSSIBLE_OUTAGE` and `PROBABLY_OFF` as `PROBABLY_OFF`;
+     * - 1.1.0 did not know `POSSIBLE_OUTAGE` and mapped it to `OFF`.
      * Such rows are not persisted in this field; [ScheduleHistoryStore] derives
      * it from its `legacy_versions` table (without changing DB_VERSION or the
      * exported/JSON shape).
@@ -98,18 +99,25 @@ data class NewHistoryVersion(
 fun statusFingerprint(statuses: List<String>): String = statuses.joinToString(",")
 
 /**
- * Projects exact five-state codes onto the collapsed 1.2.0 representation
- * (`POSSIBLE_OUTAGE` -> `PROBABLY_OFF`). Used only to decide whether a legacy
- * history snapshot and a fresh exact snapshot describe the same schedule and to
- * suppress upgrade-only `DETAIL_CHANGED` noise.
+ * True when [exactStatuses] differs from a legacy pre-1.3 fingerprint only by
+ * POSSIBLE_OUTAGE refinement: 1.2.0 stored it as PROBABLY_OFF, while 1.1.0
+ * mapped it to OFF. The source version is not stored per history row, so both
+ * legacy representations are accepted for the one-time upgrade baseline.
  */
-fun collapseLegacyStatuses(statuses: List<String>): String = statuses.joinToString(",") { code ->
-    if (statusKey(code) == Statuses.POSSIBLE_OUTAGE) Statuses.PROBABLY_OFF else code
+fun isLegacyRefinement(legacyFingerprint: String, exactStatuses: List<String>): Boolean {
+    val legacy = legacyFingerprint.split(',')
+    if (legacy.size != exactStatuses.size) return false
+    for (index in exactStatuses.indices) {
+        val legacyRaw = legacy[index]
+        val exactKey = statusKey(exactStatuses[index])
+        if (exactKey == Statuses.POSSIBLE_OUTAGE) {
+            if (legacyRaw != Statuses.PROBABLY_OFF && legacyRaw != Statuses.OFF) return false
+        } else if (legacyRaw != exactStatuses[index]) {
+            return false
+        }
+    }
+    return true
 }
-
-/** True when [exactStatuses] differs from a legacy collapsed fingerprint only by POSSIBLE_OUTAGE refinement. */
-fun isLegacyRefinement(legacyFingerprint: String, exactStatuses: List<String>): Boolean =
-    collapseLegacyStatuses(exactStatuses) == legacyFingerprint
 
 /**
  * Slot-by-slot comparison of two versions of the same queue/day.
@@ -135,12 +143,14 @@ fun diffVersions(
         val afterCode = after.statuses.getOrElse(index) { Statuses.ON }
         val kind = if (
             before.legacyCollapsed &&
-            statusKey(beforeCode) == Statuses.PROBABLY_OFF &&
-            statusKey(afterCode) == Statuses.POSSIBLE_OUTAGE
+            statusKey(afterCode) == Statuses.POSSIBLE_OUTAGE &&
+            (statusKey(beforeCode) == Statuses.PROBABLY_OFF || statusKey(beforeCode) == Statuses.OFF)
         ) {
-            // 1.2.0 stored both official states as PROBABLY_OFF; the first exact
-            // refresh after upgrading is a representation refinement, not a
-            // published schedule change.
+            // Pre-1.3 rows stored the unknown POSSIBLE_OUTAGE either as
+            // PROBABLY_OFF (1.2.0) or as OFF (1.1.0); the first exact refresh
+            // after upgrading is a representation refinement, not a published
+            // schedule change. This may hide a real OFF -> POSSIBLE_OUTAGE
+            // change on that single upgrade refresh; later changes are exact.
             SlotDiffKind.SAME
         } else {
             slotDiffKind(beforeCode, afterCode)

@@ -256,6 +256,7 @@
     <string name="pair_details_clear">точно светлее: %1$s</string>
     <string name="pair_details_weak">неопределённо светлее: %1$s</string>
     <string name="pair_details_uncertain">неопределённость: %1$s</string>
+    <string name="pair_details_raw_diff">разные официальные статусы внутри макрогруппы: %1$s</string>
     <string name="pair_leg_both_on">Обе со светом</string>
     <string name="pair_leg_a_better">%1$s светлее</string>
     <string name="pair_leg_b_better">%1$s светлее</string>

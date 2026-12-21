@@ -186,6 +186,28 @@ class StatusModelTest {
         assertEquals(SlotDiffKind.SAME, mixedDiff.slots[10].kind)
         assertEquals(SlotDiffKind.DETAIL_CHANGED, mixedDiff.slots[12].kind)
         assertEquals(1, mixedDiff.changedCount)
+
+        // 1.1.0 did not know POSSIBLE_OUTAGE and stored it as OFF. The first
+        // exact refresh after upgrading from 1.1.0 is likewise a refinement.
+        val legacy110Statuses = legacyStatuses.toMutableList()
+        legacy110Statuses[10] = Statuses.OFF
+        legacy110Statuses[11] = Statuses.OFF
+        val legacy110 = legacy.copy(
+            id = 4,
+            statuses = legacy110Statuses,
+            fingerprint = ua.mk.energy.app.history.statusFingerprint(legacy110Statuses),
+        )
+        val exact110 = exact.copy(id = 5)
+        val upgrade110 = diffVersions(legacy110, exact110)
+        assertEquals(SlotDiffKind.SAME, upgrade110.slots[10].kind)
+        assertEquals(SlotDiffKind.SAME, upgrade110.slots[11].kind)
+        assertEquals(0, upgrade110.changedCount)
+        assertTrue(ua.mk.energy.app.history.isLegacyRefinement(legacy110.fingerprint, exactStatuses))
+        // A real change on another slot is still reported for 1.1.0 too.
+        val mixed110 = diffVersions(legacy110, mixed)
+        assertEquals(SlotDiffKind.SAME, mixed110.slots[10].kind)
+        assertEquals(SlotDiffKind.DETAIL_CHANGED, mixed110.slots[12].kind)
+        assertEquals(1, mixed110.changedCount)
     }
 
     @Test

@@ -95,6 +95,8 @@ data class CalendarStrings(
     val moreChangesLabel: String,
     /** Optional suffix for probable slots (reserved, currently unused). */
     val probableSuffix: String = "",
+    /** `%1$s` official five-state label(s) of the outage window. */
+    val statusLineLabel: String = "Статус: %1\$s",
     /** Official five-state labels keyed by canonical code; defaults to the code itself. */
     val statusLabels: Map<String, String> = emptyMap(),
 )
@@ -102,6 +104,12 @@ data class CalendarStrings(
 private fun CalendarStrings.statusLabel(code: String): String {
     val key = statusKey(code)
     return statusLabels[key] ?: key
+}
+
+private fun CalendarStrings.withStatusLine(base: String, codes: List<String>): String {
+    if (codes.isEmpty()) return base
+    val labels = codes.map { statusLabel(it) }.joinToString(" / ")
+    return base + "\n" + formatTemplate(statusLineLabel, labels)
 }
 
 /** Reads all `expdata_*` calendar templates from the active locale. */
@@ -123,6 +131,7 @@ fun calendarStrings(s: AppStrings): CalendarStrings = CalendarStrings(
     detailChangedLabel = s.raw(R.string.expdata_diff_detail_changed),
     moreChangesLabel = s.raw(R.string.expdata_diff_more),
     probableSuffix = s.raw(R.string.expdata_probable_suffix),
+    statusLineLabel = s.raw(R.string.expdata_status_line),
     statusLabels = mapOf(
         Statuses.ON to s.statusFullOn,
         Statuses.POSSIBLE_OUTAGE to s.statusFullPossible,
@@ -380,9 +389,12 @@ object CalendarEventBuilder {
                                 queueName = target.queueName,
                                 date = day.date,
                                 title = "${strings.outagePrefix}: ${target.displayName} (${target.queueName})",
-                                description = formatTemplate(
-                                    strings.outageDescription,
-                                    windowStart, windowEnd, target.queueName, target.displayName,
+                                description = strings.withStatusLine(
+                                    formatTemplate(
+                                        strings.outageDescription,
+                                        windowStart, windowEnd, target.queueName, target.displayName,
+                                    ),
+                                    runStatusCodes,
                                 ),
                                 startLocalDateTime = startZdt.toLocalDateTime(),
                                 endLocalDateTime = endZdt.toLocalDateTime(),
@@ -415,9 +427,12 @@ object CalendarEventBuilder {
                                 queueName = target.queueName,
                                 date = day.date,
                                 title = "${strings.restorePrefix}: ${target.displayName} (${target.queueName})",
-                                description = formatTemplate(
-                                    strings.restoreDescription,
-                                    windowStart, windowEnd, target.queueName, target.displayName,
+                                description = strings.withStatusLine(
+                                    formatTemplate(
+                                        strings.restoreDescription,
+                                        windowStart, windowEnd, target.queueName, target.displayName,
+                                    ),
+                                    runStatusCodes,
                                 ),
                                 startLocalDateTime = startZdt.toLocalDateTime(),
                                 endLocalDateTime = endZdt.toLocalDateTime(),

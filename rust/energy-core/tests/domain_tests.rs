@@ -127,6 +127,56 @@ fn kyiv_timezone_and_slot_mapping_are_independent_of_utc_date() {
 }
 
 #[test]
+fn canonical_24_00_end_is_accepted_for_the_last_slot_only() {
+    let (q1, q2, q3) = queues_json();
+    let mut slots = Vec::new();
+    for id in 1..=47 {
+        let h = (id - 1) / 2;
+        let m = if id % 2 == 1 { 0 } else { 30 };
+        let end_min = (id * 30) % 1440;
+        slots.push(json!({
+            "id": id,
+            "start": format!("{:02}:{:02}:00", h, m),
+            "end": format!("{:02}:{:02}:00", end_min / 60, end_min % 60),
+        }));
+    }
+    slots.push(json!({"id": 48, "start": "23:30:00", "end": "24:00:00"}));
+    let schedules = json!([{"id": 1, "from": "2026-12-16T22:00:00Z", "series": []}]);
+    let data = build_app_data(
+        &schedules.to_string(),
+        &q1,
+        &q2,
+        &q3,
+        &Value::Array(slots).to_string(),
+        "direct",
+        utc("2026-12-17T09:00:00Z"),
+        None,
+    )
+    .expect("data builds");
+    assert_eq!(data.time_series[47].start, "23:30");
+    assert_eq!(data.time_series[47].end, "24:00");
+    assert!(data.warnings.is_empty(), "warnings: {:?}", data.warnings);
+
+    // Non-last slot with end 24:00 is rejected and falls back to the canonical grid.
+    let bad_series = json!([
+        {"id": 1, "start": "00:00:00", "end": "24:00:00"}
+    ]);
+    let fallback = build_app_data(
+        &schedules.to_string(),
+        &q1,
+        &q2,
+        &q3,
+        &bad_series.to_string(),
+        "direct",
+        utc("2026-12-17T09:00:00Z"),
+        None,
+    )
+    .expect("fallback builds");
+    assert_eq!(fallback.time_series[0].end, "00:30");
+    assert_eq!(fallback.time_series[47].end, "24:00");
+}
+
+#[test]
 fn live_api_time_series_end_of_day_is_normalized_to_24_00() {
     let (q1, q2, q3) = queues_json();
     let schedules = json!([{"id": 1, "from": "2026-12-16T22:00:00Z", "series": []}]);
@@ -434,6 +484,22 @@ fn confirmed_off_subtypes_differ_but_count_as_tie() {
     assert_eq!(p.dominance, "equal");
     assert_eq!(p.verdict, "equal");
     assert_eq!(res.slots[0].kind, "all_off");
+}
+
+#[test]
+fn probably_subtypes_differ_but_count_as_tie_with_raw_diff() {
+    let mut e: Vec<(i64, usize, &str)> = Vec::new();
+    for i in 0..48 {
+        if i == 0 { e.push((27, i, "POSSIBLE_OUTAGE")); e.push((19, i, "PROBABLY_OFF")); }
+        else { e.push((27, i, "ON")); e.push((19, i, "ON")); }
+    }
+    let data = build_with(full_day(&e), "2026-12-17T09:00:00Z");
+    let res = compare_data(&data, &[27, 19], "2026-12-17");
+    let p = &res.pairwise[0];
+    assert_eq!(p.common_probably_minutes, 30);
+    assert_eq!(p.tie_raw_diff_slots, 1);
+    assert_eq!(p.dominance, "equal");
+    assert_eq!(res.slots[0].kind, "all_probably");
 }
 
 #[test]

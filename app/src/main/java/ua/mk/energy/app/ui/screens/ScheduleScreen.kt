@@ -989,7 +989,7 @@ private fun CurrentStatusHero(data: AppData, queue: QueueInfo) {
         s.heroNoChange
     } else {
         val millis = kyivSlotDelayMs(now.date, nextIndex, now.epochMs)
-        val nextTime = data.timeSeries.getOrNull(nextIndex)?.start ?: KyivTime.formatMinutesOfDay(nextIndex * 30)
+        val nextTime = normalizedSlotStart(nextIndex, data.timeSeries.getOrNull(nextIndex)?.start)
         val nextLabel = statusNextLabel(s, statuses.getOrNull(nextIndex) ?: Statuses.ON)
         s.heroNextChange(nextTime, nextLabel, KyivTime.formatCountdownMillis(millis, s))
     }

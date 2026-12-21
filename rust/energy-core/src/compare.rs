@@ -486,10 +486,14 @@ pub fn compare(
                         weak_b += SLOT_MINUTES;
                         uncertain += SLOT_MINUTES;
                     }
-                    // Both uncertain: pure uncertainty, a tie.
+                    // Both uncertain: pure uncertainty, a tie; raw official
+                    // subtypes (POSSIBLE_OUTAGE vs PROBABLY_OFF) still differ.
                     (StatusCategory::Probably, StatusCategory::Probably) => {
                         common_probably += SLOT_MINUTES;
                         uncertain += SLOT_MINUTES;
+                        if raw_a != raw_b {
+                            tie_raw_diff_slots += 1;
+                        }
                     }
                 }
             }

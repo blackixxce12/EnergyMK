@@ -733,7 +733,7 @@ class ExportCalendarTest {
         assertTrue(outage.contains("STATUS:CONFIRMED"))
         assertTrue(
             outage.contains(
-                "DESCRIPTION:Планове відключення: 02:00–03:30\\nЧерга: 6.2\\nПрофіль: Дім\\nДжерело: off.energy.mk.ua",
+                "DESCRIPTION:Планове відключення: 02:00–03:30\\nЧерга: 6.2\\nПрофіль: Дім\\nДжерело: off.energy.mk.ua\\nСтатус: Прогнозоване відключення",
             ),
         )
 
@@ -745,7 +745,7 @@ class ExportCalendarTest {
         assertTrue(restore.contains("TRANSP:TRANSPARENT"))
         assertTrue(
             restore.contains(
-                "DESCRIPTION:Планове відновлення: 02:00–03:30\\nЧерга: 6.2\\nПрофіль: Дім\\nДжерело: off.energy.mk.ua",
+                "DESCRIPTION:Планове відновлення: 02:00–03:30\\nЧерга: 6.2\\nПрофіль: Дім\\nДжерело: off.energy.mk.ua\\nСтатус: Прогнозоване відключення",
             ),
         )
 
@@ -892,7 +892,7 @@ class ExportCalendarTest {
         assertEquals("energymk-outage-p-2026-12-17-0-2@energymk.local", outage.uid)
         assertEquals("Відключення: Мій дім (3.1)", outage.title)
         assertEquals(
-            "Планове відключення: 00:00–01:00\nЧерга: 3.1\nПрофіль: Мій дім\nДжерело: off.energy.mk.ua",
+            "Планове відключення: 00:00–01:00\nЧерга: 3.1\nПрофіль: Мій дім\nДжерело: off.energy.mk.ua\nСтатус: Прогнозоване відключення",
             outage.description,
         )
         assertEquals(Q7, outage.queueId)
@@ -910,7 +910,7 @@ class ExportCalendarTest {
         assertEquals("energymk-restore-p-2026-12-17-2@energymk.local", restore.uid)
         assertEquals("Планове відновлення: Мій дім (3.1)", restore.title)
         assertEquals(
-            "Планове відновлення: 00:00–01:00\nЧерга: 3.1\nПрофіль: Мій дім\nДжерело: off.energy.mk.ua",
+            "Планове відновлення: 00:00–01:00\nЧерга: 3.1\nПрофіль: Мій дім\nДжерело: off.energy.mk.ua\nСтатус: Прогнозоване відключення",
             restore.description,
         )
         assertEquals(LocalDateTime.of(2026, 12, 17, 1, 0), restore.startLocalDateTime)
@@ -965,7 +965,7 @@ class ExportCalendarTest {
         assertEquals(LocalDateTime.of(2026, 12, 17, 23, 0), outage.startLocalDateTime)
         assertEquals(LocalDateTime.of(2026, 12, 18, 0, 0), outage.endLocalDateTime)
         assertEquals(
-            "Планове відключення: 23:00–24:00\nЧерга: 6.2\nПрофіль: Дім\nДжерело: off.energy.mk.ua",
+            "Планове відключення: 23:00–24:00\nЧерга: 6.2\nПрофіль: Дім\nДжерело: off.energy.mk.ua\nСтатус: Прогнозоване відключення / Додаткове відключення",
             outage.description,
         )
 
@@ -1376,6 +1376,16 @@ class ExportCalendarTest {
                 previousStatusesLegacy = true,
             ).isEmpty(),
         )
+        // 1.1.0 legacy snapshots stored POSSIBLE_OUTAGE as OFF; the first exact
+        // refresh after that upgrade is also not a schedule change.
+        val legacy110 = slots(10 to OFF, 11 to OFF)
+        assertTrue(
+            computeChangeMarkers(
+                mapOf(calendarStatusKey(Q6, D1) to statusFingerprint(legacy110)),
+                data, data.timeSeries, strings(), profiles, now,
+                previousStatusesLegacy = true,
+            ).isEmpty(),
+        )
         // Exact snapshots compare raw five-state codes and still detect refinement.
         assertEquals(
             1,
@@ -1548,6 +1558,15 @@ class ExportCalendarTest {
             "energymk-change-$uuid-6-$D1-2@energymk.local",
             eventUid(changeEventKey(uuid, Q6, D1, 2)),
         )
+    }
+
+    @Test
+    fun statusFormatIsExact_onlyForNetworkOrExactCachePaths() {
+        assertFalse(statusFormatIsExact(fromCache = true, transport = "direct", dataTransport = "direct"))
+        assertFalse(statusFormatIsExact(fromCache = false, transport = "cache", dataTransport = "direct"))
+        assertFalse(statusFormatIsExact(fromCache = false, transport = "direct", dataTransport = "cache"))
+        assertTrue(statusFormatIsExact(fromCache = false, transport = "direct", dataTransport = "direct"))
+        assertTrue(statusFormatIsExact(fromCache = false, transport = "relay", dataTransport = "relay"))
     }
 
     @Test

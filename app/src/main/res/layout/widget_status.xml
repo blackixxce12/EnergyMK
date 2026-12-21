@@ -145,7 +145,7 @@
                         android:layout_height="wrap_content"
                         android:breakStrategy="balanced"
                         android:autoSizeMaxTextSize="15sp"
-                        android:autoSizeMinTextSize="10sp"
+                        android:autoSizeMinTextSize="9sp"
                         android:autoSizeStepGranularity="1sp"
                         android:autoSizeTextType="uniform"
                         android:ellipsize="end"
@@ -161,12 +161,12 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:autoSizeMaxTextSize="11sp"
-                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMinTextSize="8sp"
                         android:autoSizeStepGranularity="1sp"
                         android:autoSizeTextType="uniform"
                         android:ellipsize="end"
                         android:includeFontPadding="false"
-                        android:maxLines="2"
+                        android:maxLines="1"
                         android:textColor="#B9D3EA"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -412,12 +412,12 @@
             android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:autoSizeMaxTextSize="11sp"
-            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMinTextSize="8sp"
             android:autoSizeStepGranularity="1sp"
             android:autoSizeTextType="uniform"
             android:ellipsize="end"
             android:includeFontPadding="false"
-            android:maxLines="2"
+            android:maxLines="1"
             android:textColor="#E6F0FA"
             android:textSize="11sp" />
     </LinearLayout>

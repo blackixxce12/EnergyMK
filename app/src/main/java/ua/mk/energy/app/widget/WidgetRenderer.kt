@@ -18,6 +18,7 @@ import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
 import ua.mk.energy.app.core.statusKey
 import ua.mk.energy.app.core.statusShortLabel
+import ua.mk.energy.app.i18n.AppStrings
 import ua.mk.energy.app.notifications.EnergyNotifications
 import ua.mk.energy.app.ui.util.KyivTime
 
@@ -71,7 +72,11 @@ internal object WidgetRenderer {
     fun statusViews(context: Context, state: WidgetState, appWidgetId: Int): RemoteViews {
         val s = state.s
         val views = RemoteViews(context.packageName, R.layout.widget_status)
-        val compact = state.config.isCompact
+        // At large system font scales the 4x2 card cannot fit secondary rows
+        // together with a two-line official status label; treat it like the
+        // compact layout (status + slot progress stay visible).
+        val largeFont = context.resources.configuration.fontScale >= 1.5f
+        val compact = state.config.isCompact || largeFont
         val header = headerText(state)
 
         applyStatusTheme(views, state)
@@ -286,11 +291,11 @@ internal object WidgetRenderer {
                 views.setTextViewText(R.id.widget_summary_off_label, s.widgetSummaryOff)
                 views.setTextViewText(R.id.widget_summary_probably_label, s.widgetSummaryProbably)
                 val (onMinutes, offMinutes, probablyMinutes) = summaryMinutes(statuses)
-                views.setTextViewText(R.id.widget_summary_light_value, KyivTime.formatDuration(onMinutes, s))
-                views.setTextViewText(R.id.widget_summary_off_value, KyivTime.formatDuration(offMinutes, s))
+                views.setTextViewText(R.id.widget_summary_light_value, summaryDurationLabel(onMinutes, s))
+                views.setTextViewText(R.id.widget_summary_off_value, summaryDurationLabel(offMinutes, s))
                 views.setTextViewText(
                     R.id.widget_summary_probably_value,
-                    KyivTime.formatDuration(probablyMinutes, s),
+                    summaryDurationLabel(probablyMinutes, s),
                 )
 
                 views.setTextViewText(R.id.widget_legend_on, statusShortLabel(s, Statuses.ON))
@@ -435,6 +440,12 @@ internal object WidgetRenderer {
 
     private fun headerText(state: WidgetState): String =
         state.headerLabel.ifBlank { state.queueName }
+
+    /** Short exact duration for the 3-column summary cards ("8 год", "1,5 год", "30 хв"). */
+    private fun summaryDurationLabel(minutes: Int, s: AppStrings): String = when {
+        minutes <= 0 || minutes < 60 || minutes % 60 == 0 -> KyivTime.formatDuration(minutes, s)
+        else -> KyivTime.formatHoursCompact(minutes, s)
+    }
 
     // -----------------------------------------------------------------------
     // Resources & intents

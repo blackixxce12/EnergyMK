@@ -72,8 +72,10 @@ fn normalized_slot_end(index: usize, end: String) -> String {
 }
 
 /// Parses "HH:MM" or "HH:MM:SS" without byte slicing, so arbitrary UTF-8 input
-/// (including malformed API data) can never panic.
-fn trim_time(raw: &str) -> Option<String> {
+/// (including malformed API data) can never panic. When [allow_end_of_day] is
+/// set, the canonical end-of-day boundary "24:00" (optionally ":00" seconds)
+/// is accepted and normalized to "24:00".
+fn trim_time(raw: &str, allow_end_of_day: bool) -> Option<String> {
     let t = raw.trim();
     let mut parts = t.split(':');
     let h = parts.next()?;
@@ -86,7 +88,7 @@ fn trim_time(raw: &str) -> Option<String> {
     if !is_two_digits(h) || !is_two_digits(m) {
         return None;
     }
-    if let Some(sec) = s {
+    let ss = if let Some(sec) = s {
         if !is_two_digits(sec) {
             return None;
         }
@@ -94,9 +96,15 @@ fn trim_time(raw: &str) -> Option<String> {
         if ss >= 60 {
             return None;
         }
-    }
+        Some(ss)
+    } else {
+        None
+    };
     let hh: u32 = h.parse().ok()?;
     let mm: u32 = m.parse().ok()?;
+    if allow_end_of_day && hh == 24 && mm == 0 && ss.unwrap_or(0) == 0 {
+        return Some("24:00".to_string());
+    }
     if hh >= 24 || mm >= 60 {
         return None;
     }
@@ -128,10 +136,11 @@ pub fn normalize_time_series(
     let mut invalid_or_duplicate = 0usize;
 
     for item in raw {
-        let parsed = match (trim_time(&item.start), trim_time(&item.end)) {
+        let parsed = match (trim_time(&item.start, false), trim_time(&item.end, true)) {
             (Some(start), Some(end)) => slot_index_from_hhmm(&start)
                 .filter(|idx| *idx < SLOT_COUNT)
-                .map(|idx| (start, end, idx)),
+                .map(|idx| (start, end, idx))
+                .filter(|(_, end, idx)| end != "24:00" || idx + 1 == SLOT_COUNT),
             _ => None,
         };
         match parsed {

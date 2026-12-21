@@ -71,6 +71,37 @@ class NotificationTimeTest {
     }
 
     @Test
+    fun gapSlotRuns_andMixedStatusCodes() {
+        val date = "2026-03-29"
+        assertTrue(isZeroLengthKyivSlotRange(date, 6, date, 8))
+        assertTrue(isZeroLengthKyivSlotRange(date, 7, date, 8))
+        assertTrue(!isZeroLengthKyivSlotRange(date, 8, date, 9))
+
+        val day = MutableList(Statuses.SLOT_COUNT) { Statuses.ON }
+        day[10] = Statuses.OFF
+        day[11] = Statuses.SURE_OFF
+        day[12] = Statuses.OFF
+        val codes = kyivSlotRangeStatusCodes(
+            "2026-12-17", 10, "2026-12-17", 12,
+            mapOf("2026-12-17" to day),
+        )
+        assertEquals(listOf(Statuses.OFF, Statuses.SURE_OFF), codes)
+        // Cross-midnight run collects codes from both dates in order.
+        val day1 = MutableList(Statuses.SLOT_COUNT) { Statuses.ON }
+        day1[47] = Statuses.OFF
+        val day2 = MutableList(Statuses.SLOT_COUNT) { Statuses.ON }
+        day2[0] = Statuses.SURE_OFF
+        day2[1] = Statuses.OFF
+        assertEquals(
+            listOf(Statuses.OFF, Statuses.SURE_OFF),
+            kyivSlotRangeStatusCodes(
+                "2026-12-17", 47, "2026-12-18", 2,
+                mapOf("2026-12-17" to day1, "2026-12-18" to day2),
+            ),
+        )
+    }
+
+    @Test
     fun kyivSlotInstantMs_winter_usesEet() {
         assertEquals(instant("2026-12-16T22:00:00Z"), kyivSlotInstantMs("2026-12-17", 0, kyiv))
         assertEquals(instant("2026-12-17T03:00:00Z"), kyivSlotInstantMs("2026-12-17", 10, kyiv))

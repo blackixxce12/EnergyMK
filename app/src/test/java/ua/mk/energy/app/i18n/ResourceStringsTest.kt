@@ -31,6 +31,24 @@ class ResourceStringsTest {
         return result
     }
 
+    private fun parseTranslatableFlags(relativePath: String): Map<String, Boolean> {
+        val file = File(relativePath)
+        assertTrue("Missing resource file: ${file.absolutePath}", file.isFile)
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = false
+        val doc = factory.newDocumentBuilder().parse(file)
+        val nodes = doc.getElementsByTagName("string")
+        val result = LinkedHashMap<String, Boolean>()
+        for (index in 0 until nodes.length) {
+            val element = nodes.item(index) as? Element ?: continue
+            val name = element.getAttribute("name")
+            if (name.isNotEmpty()) {
+                result[name] = element.getAttribute("translatable") != "false"
+            }
+        }
+        return result
+    }
+
     private fun placeholders(value: String): Set<String> =
         Regex("""%\d+\$[sd]""").findAll(value).map { it.value }.toSet()
 
@@ -93,8 +111,16 @@ class ResourceStringsTest {
         for (name in resourceFiles) {
             val uk = parseStrings("src/main/res/values/$name")
             val ru = parseStrings("src/main/res/values-ru/$name")
+            val translatable = parseTranslatableFlags("src/main/res/values/$name")
             for ((key, ukValue) in uk) {
-                val ruValue = ru[key] ?: continue
+                val ruValue = ru[key]
+                if (ruValue == null) {
+                    assertFalse(
+                        "$name:$key missing in ru but not marked translatable=false",
+                        translatable[key] ?: true,
+                    )
+                    continue
+                }
                 assertEquals(
                     "$name:$key placeholder mismatch between uk and ru",
                     placeholders(ukValue),

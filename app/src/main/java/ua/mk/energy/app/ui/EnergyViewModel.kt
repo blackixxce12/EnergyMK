@@ -57,6 +57,7 @@ import ua.mk.energy.app.export.IcsBuildInput
 import ua.mk.energy.app.export.IcsBuilder
 import ua.mk.energy.app.export.calendarStrings
 import ua.mk.energy.app.export.resolveProfileQueues
+import ua.mk.energy.app.export.statusFormatIsExact
 import ua.mk.energy.app.history.NewHistoryVersion
 import ua.mk.energy.app.history.ScheduleHistoryStore
 import ua.mk.energy.app.history.ScheduleVersion
@@ -2450,7 +2451,13 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (data != null) {
                     try {
-                        CalendarSyncManager.autoSyncIfNeeded(app, restoredPrefs, data)
+                        val stateNow = _dataState.value
+                        val statusesExact = statusFormatIsExact(
+                            stateNow.fromCache,
+                            stateNow.transport,
+                            data.transport,
+                        )
+                        CalendarSyncManager.autoSyncIfNeeded(app, restoredPrefs, data, statusesExact)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Throwable) {
@@ -2474,12 +2481,20 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         if (calendarJob?.isActive == true || _calendarState.value.syncing) return
         calendarJob = viewModelScope.launch {
             val s = strings()
-            val data = _dataState.value.data
+            val dataState = _dataState.value
+            val data = dataState.data
             if (data == null) {
                 postMessage(s.raw(R.string.core_export_no_data))
                 return@launch
             }
             val prefs = _prefs.value
+            // Cache-first snapshots/legacy pre-1.3 caches do not carry exact
+            // five-state codes; keep them marked as legacy until a 1.3.0 refresh.
+            val statusesExact = statusFormatIsExact(
+                dataState.fromCache,
+                dataState.transport,
+                data.transport,
+            )
             _calendarState.update { it.copy(syncing = true, errorCode = null) }
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -2492,7 +2507,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
                         .distinct()
                     val historyByQueue = queueIds.associateWith { loadAllHistoryForQueue(it) }
                         .filterValues { it.isNotEmpty() }
-                    CalendarSyncManager.sync(app, prefs, data, historyByQueue)
+                    CalendarSyncManager.sync(app, prefs, data, historyByQueue, statusesExact)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {

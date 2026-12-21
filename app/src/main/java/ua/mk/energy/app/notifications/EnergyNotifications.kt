@@ -36,8 +36,10 @@ import ua.mk.energy.app.core.NotificationRules
 import ua.mk.energy.app.core.QueueInfo
 import ua.mk.energy.app.core.StatusCategory
 import ua.mk.energy.app.core.Statuses
+import ua.mk.energy.app.core.isZeroLengthKyivSlotRange
 import ua.mk.energy.app.core.kyivSlotDelayMs
 import ua.mk.energy.app.core.kyivSlotInstantMs
+import ua.mk.energy.app.core.kyivSlotRangeStatusCodes
 import ua.mk.energy.app.core.mergedOffRuns
 import ua.mk.energy.app.core.statusCategory
 import ua.mk.energy.app.core.statusFullLabel
@@ -763,8 +765,8 @@ object EnergyNotifications {
         val endSlot: Int,
         /** Calendar date on which the run ends (differs from [date] when crossing midnight). */
         val endDate: String = date,
-        /** Exact official five-state code of the first slot in the run. */
-        val startCode: String,
+        /** Distinct exact official five-state codes of all slots in the run, in order. */
+        val statusCodes: List<String>,
         val startMs: Long,
         val warnAtMs: Long,
     )
@@ -795,9 +797,26 @@ object EnergyNotifications {
                 } catch (_: Throwable) {
                     continue
                 }
-                val startCode = statusKey(
-                    statusesByDate[run.startDate]?.getOrNull(run.startSlot) ?: Statuses.ON,
+                // Spring-forward gap slots do not exist in wall-clock time;
+                // skip runs that collapse to zero length (calendar/ICS already
+                // skips them), otherwise a warning could fire for a non-slot.
+                if (isZeroLengthKyivSlotRange(
+                        run.startDate,
+                        run.startSlot,
+                        run.endDate,
+                        run.endSlot,
+                    )
+                ) {
+                    continue
+                }
+                val statusCodes = kyivSlotRangeStatusCodes(
+                    run.startDate,
+                    run.startSlot,
+                    run.endDate,
+                    run.endSlot,
+                    statusesByDate,
                 )
+                if (statusCodes.isEmpty()) continue
                 val warnAtMs = startMs - rules.warnMinutes * 60_000L
                 result.add(
                     OutageRun(
@@ -808,7 +827,7 @@ object EnergyNotifications {
                         startSlot = run.startSlot,
                         endSlot = run.endSlot,
                         endDate = run.endDate,
-                        startCode = startCode,
+                        statusCodes = statusCodes,
                         startMs = startMs,
                         warnAtMs = warnAtMs,
                     ),
@@ -876,7 +895,7 @@ object EnergyNotifications {
                     R.string.ne_warn_body,
                     profileName,
                     run.queue.name,
-                    statusFullLabel(s, run.startCode),
+                    run.statusCodes.joinToString(" / ") { statusFullLabel(s, it) },
                     windowRange,
                     nextOnLabel,
                 )
